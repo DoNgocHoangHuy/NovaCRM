@@ -1,0 +1,97 @@
+name: NovaCRM CI
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  backend:
+    name: Backend (.NET 10 Build, Vulnerability Gate & Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore & Fail on Vulnerable NuGet Packages
+        working-directory: backend
+        run: |
+          dotnet restore NovaCRM.slnx
+          OUT=$(dotnet list NovaCRM.slnx package --vulnerable --include-transitive)
+          echo "$OUT"
+          if echo "$OUT" | grep -qE '^\s*>\s'; then
+            echo "::error::Phát hiện gói NuGet có lỗ hổng bảo mật!"
+            exit 1
+          fi
+
+      - name: Build solution
+        working-directory: backend
+        run: dotnet build NovaCRM.slnx --configuration Release --no-restore
+
+      - name: Run Unit & SQLite Integration Tests
+        working-directory: backend
+        run: dotnet test NovaCRM.slnx --configuration Release --no-build --verbosity normal
+
+  backend-sqlserver:
+    name: Backend Integration Tests (Real SQL Server 2022)
+    runs-on: ubuntu-latest
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: "NovaCRM@CI2026Strong!"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P NovaCRM@CI2026Strong! -C -Q 'SELECT 1' || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run Integration Tests against SQL Server 2022 (Migrations + RowVersion + Filtered Unique Indexes)
+        working-directory: backend
+        env:
+          TEST_SQLSERVER_CONNECTION: "Server=127.0.0.1,1433;Database=NovaCRM_CI_Test;User Id=sa;Password=NovaCRM@CI2026Strong!;TrustServerCertificate=True;MultipleActiveResultSets=true"
+        run: dotnet test NovaCRM.Tests/NovaCRM.Tests.csproj --configuration Release --verbosity normal
+
+  frontend:
+    name: Frontend (Lint, Vitest & Vite Build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint (oxlint)
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Unit & Page Tests (Vitest)
+        working-directory: frontend
+        run: npm run test
+
+      - name: TypeScript & Production Build
+        working-directory: frontend
+        run: npm run build

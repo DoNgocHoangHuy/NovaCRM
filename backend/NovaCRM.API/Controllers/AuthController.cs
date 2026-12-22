@@ -1,0 +1,116 @@
+using NovaCRM.Application.Common;
+using NovaCRM.Application.Common.Interfaces;
+using NovaCRM.Application.Features.Auth;
+using NovaCRM.Infrastructure.Identity;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
+
+namespace NovaCRM.API.Controllers;
+
+[ApiController]
+[Route("api/auth")]
+public class AuthController(
+    IAuthService auth,
+    ICurrentUser currentUser,
+    IWebHostEnvironment env,
+    IOptions<JwtSettings> jwtOptions) : ControllerBase
+{
+    public const string RefreshCookieName = "novacrm_refresh";
+
+    [HttpPost("login")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<ActionResult<AuthResponse>> Login(LoginRequest request, CancellationToken ct)
+    {
+        var result = await auth.LoginAsync(request, ct);
+        SetRefreshCookie(result.RefreshToken!);
+        return Ok(result with { RefreshToken = null });
+    }
+
+    [HttpPost("refresh")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<ActionResult<AuthResponse>> Refresh([FromBody] RefreshRequest? request, CancellationToken ct)
+    {
+        var token = Request.Cookies[RefreshCookieName] ?? request?.RefreshToken;
+        if (string.IsNullOrWhiteSpace(token))
+            throw new UnauthorizedException("Phiên đăng nhập không tồn tại hoặc đã hết hạn.");
+
+        var result = await auth.RefreshAsync(token, ct);
+        SetRefreshCookie(result.RefreshToken!);
+        return Ok(result with { RefreshToken = null });
+    }
+
+    [HttpPost("logout")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Logout([FromBody] RefreshRequest? request, CancellationToken ct)
+    {
+        var token = Request.Cookies[RefreshCookieName] ?? request?.RefreshToken;
+        if (!string.IsNullOrWhiteSpace(token))
+            await auth.LogoutAsync(token, ct);
+
+        Response.Cookies.Delete(RefreshCookieName, BuildCookieOptions());
+        return NoContent();
+    }
+
+    /// <summary>Gửi email khôi phục mật khẩu (luôn trả 200 chung, không bao giờ lộ token trong response).</summary>
+    [HttpPost("forgot-password")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<ActionResult<ForgotPasswordResponse>> ForgotPassword(ForgotPasswordRequest request, CancellationToken ct) =>
+        Ok(await auth.ForgotPasswordAsync(request, ct));
+
+    /// <summary>Đặt lại mật khẩu bằng mã token từ email khôi phục.</summary>
+    [HttpPost("reset-password-token")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> ResetPasswordWithToken(ResetPasswordWithTokenRequest request, CancellationToken ct)
+    {
+        await auth.ResetPasswordWithTokenAsync(request, ct);
+        return NoContent();
+    }
+
+    /// <summary>Admin tạo tài khoản + hồ sơ nhân viên mới.</summary>
+    [HttpPost("register")]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<ActionResult<UserInfoDto>> Register(RegisterRequest request, CancellationToken ct) =>
+        StatusCode(StatusCodes.Status201Created, await auth.RegisterAsync(request, ct));
+
+    [HttpGet("me")]
+    public async Task<ActionResult<UserInfoDto>> Me(CancellationToken ct) =>
+        Ok(await auth.GetProfileAsync(currentUser.UserId!, ct));
+
+    [HttpPost("change-password")]
+    public async Task<IActionResult> ChangePassword(ChangePasswordRequest request, CancellationToken ct)
+    {
+        await auth.ChangePasswordAsync(currentUser.UserId!, request, ct);
+        Response.Cookies.Delete(RefreshCookieName, BuildCookieOptions());
+        return NoContent();
+    }
+
+    /// <summary>Admin đặt lại mật khẩu và mở khoá cho nhân viên.</summary>
+    [HttpPost("reset-password")]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> ResetPassword(ResetPasswordRequest request, CancellationToken ct)
+    {
+        await auth.ResetPasswordAsync(currentUser.UserId!, request, ct);
+        return NoContent();
+    }
+
+    private void SetRefreshCookie(string refreshToken)
+    {
+        var opts = BuildCookieOptions();
+        opts.Expires = DateTimeOffset.UtcNow.AddDays(jwtOptions.Value.RefreshTokenDays);
+        Response.Cookies.Append(RefreshCookieName, refreshToken, opts);
+    }
+
+    private CookieOptions BuildCookieOptions() => new()
+    {
+        HttpOnly = true,
+        Secure = !env.IsDevelopment() || Request.IsHttps,
+        SameSite = SameSiteMode.Strict,
+        Path = "/api/auth"
+    };
+}

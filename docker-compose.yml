@@ -1,0 +1,67 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: novacrm-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${SA_PASSWORD:?Vui long cau hinh SA_PASSWORD trong file .env}"
+    # Chỉ mở trong mạng nội bộ Docker (không publish cổng 1433 ra ngoài host)
+    expose:
+      - "1433"
+    volumes:
+      - novacrm_sqldata:/var/opt/mssql
+    healthcheck:
+      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -Q "SELECT 1" || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: novacrm-api
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: "${ASPNETCORE_ENVIRONMENT:-Production}"
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=NovaCRM;User Id=sa;Password=${SA_PASSWORD:?Vui long cau hinh SA_PASSWORD trong file .env};TrustServerCertificate=True;MultipleActiveResultSets=true"
+      Jwt__Secret: "${JWT_SECRET:?Vui long cau hinh JWT_SECRET (>= 32 ky tu) trong file .env}"
+      App__PublicBaseUrl: "${PUBLIC_BASE_URL:-http://localhost:8080}"
+      App__EnableDocs: "${ENABLE_DOCS:-false}"
+      Proxy__KnownNetworks__0: "172.16.0.0/12"
+      Proxy__KnownNetworks__1: "10.0.0.0/8"
+      Proxy__KnownNetworks__2: "192.168.0.0/16"
+      Cors__AllowedOrigins__0: "${PUBLIC_BASE_URL:-http://localhost:8080}"
+      Database__AutoMigrate: "true"
+      Seed__AdminEmail: "${ADMIN_EMAIL:-admin@novacrm.local}"
+      Seed__AdminPassword: "${ADMIN_PASSWORD:?Vui long cau hinh ADMIN_PASSWORD trong file .env}"
+      Seed__DemoData: "${SEED_DEMO_DATA:-false}"
+      Storage__RootPath: "/app/uploads"
+      Smtp__Host: "${SMTP_HOST:-}"
+      Smtp__Port: "${SMTP_PORT:-587}"
+      Smtp__Username: "${SMTP_USER:-}"
+      Smtp__Password: "${SMTP_PASS:-}"
+    volumes:
+      - novacrm_uploads:/app/uploads
+    expose:
+      - "8080"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+    container_name: novacrm-web
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+volumes:
+  novacrm_sqldata:
+  novacrm_uploads:

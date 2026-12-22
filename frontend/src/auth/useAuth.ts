@@ -1,0 +1,20 @@
+import { createContext, useContext } from 'react'
+import type { UserInfo } from '../api/types'
+
+export type AuthState = {
+  user: UserInfo | null
+  initializing: boolean
+  isAdmin: boolean
+  isManager: boolean
+  login: (email: string, password: string) => Promise<void>
+  logout: () => Promise<void>
+  refreshProfile: () => Promise<void>
+}
+
+export const AuthContext = createContext<AuthState | null>(null)
+
+export function useAuth(): AuthState {
+  const ctx = useContext(AuthContext)
+  if (!ctx) throw new Error('useAuth phải dùng bên trong AuthProvider')
+  return ctx
+}
