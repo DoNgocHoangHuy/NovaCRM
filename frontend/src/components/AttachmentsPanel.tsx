@@ -4,7 +4,7 @@ import type { AttachmentItem } from '../api/types'
 import { dateTime } from '../format'
 import { useApi } from '../hooks'
 import { Icon } from './icons'
-import { ErrorBox } from './ui'
+import { ErrorBox, Loading } from './ui'
 import { useConfirm } from './useConfirm'
 import { useToast } from './useToast'
 
@@ -85,7 +85,7 @@ export function AttachmentsPanel({ entityType, entityId, category = 'Document' }
       {list.error && <ErrorBox message={list.error} />}
 
       {list.loading ? (
-        <div className="muted">Đang tải danh sách tệp…</div>
+        <Loading />
       ) : !list.data?.length ? (
         <div className="empty" style={{ padding: 24 }}>Chưa có tài liệu đính kèm (PDF, ảnh scan, giấy phép, bảng tính… tối đa 10 MB).</div>
       ) : (

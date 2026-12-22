@@ -111,11 +111,11 @@ public class CustomerService(IApplicationDbContext db, ICurrentUser user) : ICus
         foreach (var n in notes)
             timeline.Add(new TimelineEventDto($"note-{n.Id}", "Note", n.IsPinned ? "Ghi chú (Đã ghim)" : "Ghi chú nội bộ", n.Content, n.AuthorName, "Note", n.CreatedAt, null));
         foreach (var a in activities)
-            timeline.Add(new TimelineEventDto($"act-{a.Id}", "Activity", a.Subject, $"{a.Type} · Hạn {a.DueDate:dd/MM/yyyy HH:mm}", a.AssignedName, a.Status.ToString(), a.DueDate, $"/activities?open={a.Id}"));
+            timeline.Add(new TimelineEventDto($"act-{a.Id}", "Activity", a.Subject, $"{a.Type} · Hạn {BusinessTime.FormatDateTime(a.DueDate)}", a.AssignedName, a.Status.ToString(), a.DueDate, $"/activities?open={a.Id}"));
         foreach (var o in opps)
             timeline.Add(new TimelineEventDto($"opp-{o.Id}", "Opportunity", $"Cơ hội: {o.Title}", $"{o.Code} · {o.Amount:N0} đ", o.OwnerName, o.Stage.ToString(), o.CreatedAt, $"/pipeline?open={o.Id}"));
         foreach (var q in quotes)
-            timeline.Add(new TimelineEventDto($"quo-{q.Id}", "Quote", $"Báo giá {q.Code}", $"Tổng {q.Total:N0} đ · Hiệu lực đến {q.ValidUntil:dd/MM/yyyy}", null, q.Status.ToString(), q.CreatedAt, $"/quotes?open={q.Id}"));
+            timeline.Add(new TimelineEventDto($"quo-{q.Id}", "Quote", $"Báo giá {q.Code}", $"Tổng {q.Total:N0} đ · Hiệu lực đến {BusinessTime.FormatDate(q.ValidUntil)}", null, q.Status.ToString(), q.CreatedAt, $"/quotes?open={q.Id}"));
         foreach (var c in contracts)
             timeline.Add(new TimelineEventDto($"con-{c.Id}", "Contract", $"Hợp đồng: {c.Title}", $"{c.Code} · {c.Value:N0} đ", null, c.Status.ToString(), c.CreatedAt, $"/contracts?open={c.Id}"));
 

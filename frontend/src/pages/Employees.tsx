@@ -248,7 +248,7 @@ export default function Employees() {
       </div>
 
       {editing && (
-        <Modal title="Cập nhật hồ sơ nhân viên" subtitle={`${editing.emp.code} · ${editing.emp.email}`} onClose={() => setEditing(null)}>
+        <Modal title="Cập nhật hồ sơ nhân viên" subtitle={`${editing.emp.code}, ${editing.emp.email}`} onClose={() => setEditing(null)}>
           <form onSubmit={(e) => void saveEdit(e)}>
             {formError && <ErrorBox message={formError} />}
             <div className="form-grid">
@@ -389,7 +389,7 @@ export default function Employees() {
       )}
 
       {resetTarget && (
-        <Modal variant="dialog" title="Đặt lại mật khẩu nhân viên" subtitle={`${resetTarget.emp.fullName} · ${resetTarget.emp.email}`} onClose={() => setResetTarget(null)}>
+        <Modal variant="dialog" title="Đặt lại mật khẩu nhân viên" subtitle={`${resetTarget.emp.fullName}, ${resetTarget.emp.email}`} onClose={() => setResetTarget(null)}>
           <form onSubmit={(e) => void submitResetPassword(e)}>
             {formError && <ErrorBox message={formError} />}
             <Field label="Mật khẩu mới * (≥ 8 ký tự, gồm chữ hoa, thường, số)">

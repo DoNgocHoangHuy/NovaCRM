@@ -55,6 +55,7 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_URL: ""
+        VITE_DEMO: "${VITE_DEMO:-false}"
     container_name: novacrm-web
     depends_on:
       backend:

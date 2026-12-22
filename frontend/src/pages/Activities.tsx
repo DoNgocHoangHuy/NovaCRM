@@ -444,7 +444,7 @@ export default function Activities() {
                           key={ev.id}
                           type="button"
                           className={`cal-event${ev.status === 'Completed' ? ' done' : ev.isOverdue ? ' overdue' : ''}`}
-                          title={`${dateTime(ev.dueDate)} · ${ev.subject}`}
+                          title={`${dateTime(ev.dueDate)} — ${ev.subject}`}
                           onClick={() => setDetail(ev)}
                         >
                           {ev.subject}
@@ -461,7 +461,7 @@ export default function Activities() {
       )}
 
       {detail && (
-        <Modal variant="dialog" title={detail.subject} subtitle={`${activityTypeLabel[detail.type]} · ${dateTime(detail.dueDate)}`} onClose={() => setDetail(null)}>
+        <Modal variant="dialog" title={detail.subject} subtitle={`${activityTypeLabel[detail.type]}, ${dateTime(detail.dueDate)}`} onClose={() => setDetail(null)}>
           <div className="status-bar">
             <div className="inline-actions">
               <Badge value={detail.status} label={activityStatusLabel[detail.status]} />
@@ -538,7 +538,7 @@ export default function Activities() {
               <Field label="Cơ hội liên quan">
                 <select value={form.opportunityId} disabled={!form.customerId} onChange={(e) => setForm({ ...form, opportunityId: e.target.value })}>
                   <option value="">— Không gắn —</option>
-                  {customerOpps.data?.items.map((o) => <option key={o.id} value={o.id}>{o.code} · {o.title}</option>)}
+                  {customerOpps.data?.items.map((o) => <option key={o.id} value={o.id}>{o.code} - {o.title}</option>)}
                 </select>
               </Field>
               <div className="span2">

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import logoImg from '../assets/logo.webp'
 
 export type IconName =
   | 'dashboard' | 'users' | 'trending' | 'file' | 'briefcase' | 'calendar' | 'award'
@@ -70,10 +71,7 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
 export function BrandMark() {
   return (
     <span className="logo" aria-hidden="true">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-        <rect x="0.75" y="0.75" width="14.5" height="14.5" rx="3" stroke="currentColor" strokeOpacity="0.32" strokeWidth="0.9" />
-        <path d="M4.2 12V4h1.5l4.6 5.9V4h1.5v8h-1.5L5.7 6.1V12H4.2Z" fill="currentColor" />
-      </svg>
+      <img src={logoImg} alt="" className="logo-img" />
     </span>
   )
 }

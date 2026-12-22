@@ -48,7 +48,7 @@ export function Badge({ value, label }: { value: string; label: string }) {
   return <span className={`badge ${toneOf(value)}`}>{label}</span>
 }
 
-const palette = ['#0f4c45', '#5e554a', '#1d4ed8', '#a16207', '#15803d', '#6b21a8']
+const palette = ['#0f766e', '#475569', '#1d4ed8', '#c2410c', '#15803d', '#6d28d9']
 
 export function Avatar({ name, size = 32, avatarUrl }: { name: string; size?: number; avatarUrl?: string | null }) {
   const [imgErr, setImgErr] = useState(false)
@@ -139,10 +139,70 @@ export function SuccessBox({ message }: { message: string }) {
 export function Loading() {
   return (
     <div className="skeleton-wrap" aria-busy="true" aria-label="Đang tải dữ liệu">
-      <div className="skeleton" style={{ width: '36%', height: 22 }} />
-      <div className="skeleton" style={{ width: '100%', height: 48 }} />
-      <div className="skeleton" style={{ width: '100%', height: 48 }} />
-      <div className="skeleton" style={{ width: '82%', height: 48 }} />
+      <div className="skeleton" style={{ width: '32%', height: 20 }} />
+      <div className="skeleton" style={{ width: '100%', height: 44 }} />
+      <div className="skeleton" style={{ width: '100%', height: 44 }} />
+      <div className="skeleton" style={{ width: '88%', height: 44 }} />
+    </div>
+  )
+}
+
+export function TableSkeleton({ rows = 6 }: { rows?: number }) {
+  return (
+    <div className="skeleton-wrap" aria-busy="true" aria-label="Đang tải danh sách">
+      <div className="skeleton" style={{ width: '100%', height: 34 }} />
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="skeleton" style={{ width: i === rows - 1 ? '76%' : '100%', height: 44 }} />
+      ))}
+    </div>
+  )
+}
+
+export type ActiveFilter = { key: string; label: string; onRemove: () => void }
+
+export function FilterChips({ filters, onClearAll }: { filters: ActiveFilter[]; onClearAll?: () => void }) {
+  if (filters.length === 0) return null
+  return (
+    <div className="filter-chips" aria-label="Bộ lọc đang bật">
+      {filters.map((f) => (
+        <span key={f.key} className="filter-chip">
+          <span>{f.label}</span>
+          <button
+            type="button"
+            className="filter-chip-x"
+            onClick={f.onRemove}
+            aria-label={`Xoá lọc ${f.label}`}
+          >
+            <Icon name="x" size={12} />
+          </button>
+        </span>
+      ))}
+      {filters.length > 1 && onClearAll && (
+        <button type="button" className="filter-clear-all" onClick={onClearAll}>
+          Xoá tất cả
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function EmptyState({
+  message,
+  actionLabel,
+  onAction,
+}: {
+  message: string
+  actionLabel?: string
+  onAction?: () => void
+}) {
+  return (
+    <div className="empty-state">
+      <p>{message}</p>
+      {actionLabel && onAction && (
+        <button type="button" className="btn small primary" onClick={onAction}>
+          {actionLabel}
+        </button>
+      )}
     </div>
   )
 }

@@ -24,7 +24,8 @@ public record DashboardDto(
     IReadOnlyList<TopSalesperson> TopSalespeople,
     IReadOnlyList<SourceSummary> CustomersBySource,
     IReadOnlyList<StatusSummary> CustomersByStatus,
-    IReadOnlyList<UpcomingActivity> UpcomingActivities);
+    IReadOnlyList<UpcomingActivity> UpcomingActivities,
+    IReadOnlyList<UpcomingActivity> OverdueActivities);
 
 public interface IDashboardService
 {

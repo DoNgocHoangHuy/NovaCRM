@@ -155,6 +155,10 @@ export type MonthlyKpi = {
   month: number; target: number; actual: number; achievementPercent: number
 }
 
+export type DashboardActivityItem = {
+  id: string; type: ActivityType; subject: string; dueDate: string; customerName: string | null; isOverdue: boolean
+}
+
 export type Dashboard = {
   summary: {
     totalCustomers: number; newCustomersThisMonth: number; openOpportunities: number
@@ -167,7 +171,8 @@ export type Dashboard = {
   topSalespeople: { employeeId: string; name: string; revenue: number; wonDeals: number }[]
   customersBySource: { source: LeadSource; count: number }[]
   customersByStatus: { status: CustomerStatus; count: number }[]
-  upcomingActivities: { id: string; type: ActivityType; subject: string; dueDate: string; customerName: string | null; isOverdue: boolean }[]
+  upcomingActivities: DashboardActivityItem[]
+  overdueActivities?: DashboardActivityItem[]
 }
 
 export type CustomerOppSummary = {

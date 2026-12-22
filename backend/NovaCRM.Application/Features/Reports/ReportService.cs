@@ -1,4 +1,5 @@
 using System.Text;
+using NovaCRM.Application.Common;
 using NovaCRM.Application.Common.Interfaces;
 using NovaCRM.Domain.Common;
 using NovaCRM.Domain.Enums;
@@ -15,20 +16,23 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
         var all = user.CanViewAll;
         var emp = user.EmployeeId;
         var now = DateTime.UtcNow;
-        var yearStart = new DateTime(year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-        var yearEnd = yearStart.AddYears(1);
+        var yearStart = BusinessTime.StartOfYearUtc(year);
+        var yearEnd = BusinessTime.StartOfYearUtc(year + 1);
 
         var customers = db.Customers.Where(c => all || c.OwnerId == emp);
         var opps = db.Opportunities.Where(o => all || o.OwnerId == emp);
         var contracts = db.Contracts.Where(c => all || c.Customer.OwnerId == emp);
         var targets = db.SalesTargets.Where(t => all || t.EmployeeId == emp);
 
-        // ---- 1. Hiệu suất 12 tháng trong năm (GroupBy trực tiếp ở SQL) ----
-        var wonByMonth = await opps
+        // ---- 1. Hiệu suất 12 tháng trong năm (quy đổi sang tháng giờ Việt Nam UTC+7) ----
+        var wonRows = await opps
             .Where(o => o.Stage == OpportunityStage.Won && o.ActualCloseDate != null && o.ActualCloseDate >= yearStart && o.ActualCloseDate < yearEnd)
-            .GroupBy(o => o.ActualCloseDate!.Value.Month)
-            .Select(g => new { Month = g.Key, Revenue = g.Sum(x => x.Amount), Deals = g.Count() })
-            .ToDictionaryAsync(x => x.Month, ct);
+            .Select(o => new { CloseDate = o.ActualCloseDate!.Value, o.Amount })
+            .ToListAsync(ct);
+
+        var wonByMonth = wonRows
+            .GroupBy(x => BusinessTime.ToVietnamTime(x.CloseDate).Month)
+            .ToDictionary(g => g.Key, g => new { Revenue = g.Sum(x => x.Amount), Deals = g.Count() });
 
         var lostYearCount = await opps
             .CountAsync(o => o.Stage == OpportunityStage.Lost && o.ActualCloseDate >= yearStart && o.ActualCloseDate < yearEnd, ct);
@@ -39,11 +43,14 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
             .Select(g => new { Month = g.Key, Target = g.Sum(t => t.TargetAmount) })
             .ToDictionaryAsync(x => x.Month, x => x.Target, ct);
 
-        var newCustByMonth = await customers
+        var newCustDates = await customers
             .Where(c => c.CreatedAt >= yearStart && c.CreatedAt < yearEnd)
-            .GroupBy(c => c.CreatedAt.Month)
-            .Select(g => new { Month = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.Month, x => x.Count, ct);
+            .Select(c => c.CreatedAt)
+            .ToListAsync(ct);
+
+        var newCustByMonth = newCustDates
+            .GroupBy(dt => BusinessTime.ToVietnamTime(dt).Month)
+            .ToDictionary(g => g.Key, g => g.Count());
 
         var monthly = Enumerable.Range(1, 12).Select(m =>
         {
@@ -153,7 +160,7 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
         var all = user.CanViewAll;
         var emp = user.EmployeeId;
         var sb = new StringBuilder();
-        var stamp = DateTime.UtcNow.ToString("yyyyMMdd");
+        var stamp = BusinessTime.NowVietnam.ToString("yyyyMMdd");
 
         switch (entity.Trim().ToLowerInvariant())
         {
@@ -169,7 +176,7 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
                     }).ToListAsync(ct);
                 foreach (var r in rows)
                     sb.AppendLine(CsvRow(r.Code, r.Name, r.Type.ToString(), r.Email, r.Phone, r.TaxCode,
-                        r.Industry, r.City, r.Source.ToString(), r.Status.ToString(), r.Owner, r.CreatedAt.ToString("yyyy-MM-dd")));
+                        r.Industry, r.City, r.Source.ToString(), r.Status.ToString(), r.Owner, BusinessTime.FormatIsoDate(r.CreatedAt)));
                 return ToUtf8Bom($"khach-hang-{stamp}.csv", sb.ToString());
             }
             case "opportunities":
@@ -184,8 +191,8 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
                     }).ToListAsync(ct);
                 foreach (var r in rows)
                     sb.AppendLine(CsvRow(r.Code, r.Title, r.Customer, r.Stage.ToString(), r.Amount.ToString("0"),
-                        $"{r.Probability}%", r.ExpectedCloseDate?.ToString("yyyy-MM-dd"),
-                        r.ActualCloseDate?.ToString("yyyy-MM-dd"), r.Owner, r.LostReason));
+                        $"{r.Probability}%", r.ExpectedCloseDate.HasValue ? BusinessTime.FormatIsoDate(r.ExpectedCloseDate.Value) : null,
+                        r.ActualCloseDate.HasValue ? BusinessTime.FormatIsoDate(r.ActualCloseDate.Value) : null, r.Owner, r.LostReason));
                 return ToUtf8Bom($"co-hoi-{stamp}.csv", sb.ToString());
             }
             case "quotes":
@@ -199,8 +206,8 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
                         q.SubTotal, q.TaxAmount, q.Total
                     }).ToListAsync(ct);
                 foreach (var r in rows)
-                    sb.AppendLine(CsvRow(r.Code, r.Customer, r.Status.ToString(), r.IssueDate.ToString("yyyy-MM-dd"),
-                        r.ValidUntil.ToString("yyyy-MM-dd"), r.SubTotal.ToString("0"), r.TaxAmount.ToString("0"), r.Total.ToString("0")));
+                    sb.AppendLine(CsvRow(r.Code, r.Customer, r.Status.ToString(), BusinessTime.FormatIsoDate(r.IssueDate),
+                        BusinessTime.FormatIsoDate(r.ValidUntil), r.SubTotal.ToString("0"), r.TaxAmount.ToString("0"), r.Total.ToString("0")));
                 return ToUtf8Bom($"bao-gia-{stamp}.csv", sb.ToString());
             }
             case "contracts":
@@ -214,15 +221,18 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
                     }).ToListAsync(ct);
                 foreach (var r in rows)
                     sb.AppendLine(CsvRow(r.Code, r.Title, r.Customer, r.Status.ToString(), r.Value.ToString("0"),
-                        r.SignedDate?.ToString("yyyy-MM-dd"), r.StartDate.ToString("yyyy-MM-dd"), r.EndDate?.ToString("yyyy-MM-dd")));
+                        r.SignedDate.HasValue ? BusinessTime.FormatIsoDate(r.SignedDate.Value) : null,
+                        BusinessTime.FormatIsoDate(r.StartDate),
+                        r.EndDate.HasValue ? BusinessTime.FormatIsoDate(r.EndDate.Value) : null));
                 return ToUtf8Bom($"hop-dong-{stamp}.csv", sb.ToString());
             }
             case "kpi":
             {
-                var y = year ?? DateTime.UtcNow.Year;
-                var m = month ?? DateTime.UtcNow.Month;
-                var start = new DateTime(y, m, 1, 0, 0, 0, DateTimeKind.Utc);
-                var end = start.AddMonths(1);
+                var nowVn = BusinessTime.NowVietnam;
+                var y = year ?? nowVn.Year;
+                var m = month ?? nowVn.Month;
+                var start = BusinessTime.StartOfMonthUtc(y, m);
+                var end = BusinessTime.StartOfNextMonthUtc(y, m);
 
                 sb.AppendLine("NhanVien,Thang,ChiTieu,ThucTe,TyLeDat,CoHoiThang");
                 var emps = await db.Employees.Where(e => e.IsActive && (all || e.Id == emp)).OrderBy(e => e.FullName).ToListAsync(ct);

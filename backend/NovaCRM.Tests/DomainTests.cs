@@ -251,4 +251,32 @@ public class CommonUtilityTests
         var result = new PagedResult<int>([], 1, pageSize, totalCount);
         Assert.Equal(expectedPages, result.TotalPages);
     }
+
+    [Fact]
+    public void BusinessTime_FormatsVietnamDate_WithoutShiftingBackADay()
+    {
+        // 00:00 31/12/2026 giờ Việt Nam (+07:00) tương ứng 17:00 30/12/2026 UTC
+        var midnightVnInUtc = new DateTime(2026, 12, 30, 17, 0, 0, DateTimeKind.Utc);
+        Assert.Equal("31/12/2026", BusinessTime.FormatDate(midnightVnInUtc));
+        Assert.Equal("2026-12-31", BusinessTime.FormatIsoDate(midnightVnInUtc));
+
+        // Dữ liệu lưu 00:00 UTC vẫn giữ đúng ngày 31/12/2026 (07:00 giờ VN)
+        var midnightUtc = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+        Assert.Equal("31/12/2026", BusinessTime.FormatDate(midnightUtc));
+    }
+
+    [Fact]
+    public void BusinessTime_MonthBoundaries_AlignWithVietnamTimezone()
+    {
+        Assert.Equal(new DateTime(2026, 4, 30, 17, 0, 0, DateTimeKind.Utc), BusinessTime.StartOfMonthUtc(2026, 5));
+        Assert.Equal(new DateTime(2026, 5, 31, 17, 0, 0, DateTimeKind.Utc), BusinessTime.StartOfNextMonthUtc(2026, 5));
+
+        // 02:00 sáng ngày 01/05/2026 giờ Việt Nam = 19:00 ngày 30/04/2026 UTC → phải thuộc tháng 5
+        var dealClosedEarlyMayVn = new DateTime(2026, 4, 30, 19, 0, 0, DateTimeKind.Utc);
+        var vn = BusinessTime.ToVietnamTime(dealClosedEarlyMayVn);
+        Assert.Equal(2026, vn.Year);
+        Assert.Equal(5, vn.Month);
+        Assert.True(dealClosedEarlyMayVn >= BusinessTime.StartOfMonthUtc(2026, 5));
+        Assert.True(dealClosedEarlyMayVn < BusinessTime.StartOfNextMonthUtc(2026, 5));
+    }
 }

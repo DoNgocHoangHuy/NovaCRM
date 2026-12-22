@@ -81,60 +81,93 @@ public class DatabaseSeeder(
         // Sản phẩm
         var products = new[]
         {
-            ("PM-CRM", "Phần mềm CRM (license/năm)", 48_000_000m, "License"),
-            ("PM-ERP", "Phần mềm ERP (license/năm)", 120_000_000m, "License"),
-            ("TV-TRIENKHAI", "Dịch vụ triển khai", 25_000_000m, "Gói"),
-            ("TV-DAOTAO", "Đào tạo người dùng", 8_000_000m, "Buổi"),
-            ("HT-BAOTRI", "Bảo trì & hỗ trợ (năm)", 18_000_000m, "Năm"),
-            ("TB-SERVER", "Máy chủ doanh nghiệp", 85_000_000m, "Bộ"),
+            ("PM-CRM", "Phần mềm CRM (license/năm)", 47_500_000m, "License"),
+            ("PM-ERP", "Phần mềm ERP (license/năm)", 118_000_000m, "License"),
+            ("TV-TRIENKHAI", "Dịch vụ triển khai", 24_800_000m, "Gói"),
+            ("TV-DAOTAO", "Đào tạo người dùng", 8_500_000m, "Buổi"),
+            ("HT-BAOTRI", "Bảo trì & hỗ trợ (năm)", 17_600_000m, "Năm"),
+            ("TB-SERVER", "Máy chủ doanh nghiệp", 84_900_000m, "Bộ"),
         }.Select(p => new Product { Code = p.Item1, Name = p.Item2, UnitPrice = p.Item3, Unit = p.Item4 }).ToList();
         db.Products.AddRange(products);
 
-        // Khách hàng
-        string[] industries = ["Bán lẻ", "Sản xuất", "Giáo dục", "Y tế", "Logistics", "Tài chính", "Xây dựng", "Du lịch"];
-        string[] cities = ["Đà Nẵng", "Hà Nội", "TP. Hồ Chí Minh", "Hải Phòng", "Cần Thơ", "Huế"];
-        string[] names = ["An Phát", "Bình Minh", "Cường Thịnh", "Đại Dương", "Hoàng Gia", "Khang An", "Lạc Hồng",
-            "Minh Long", "Nam Việt", "Phú Quý", "Quang Vinh", "Sao Mai", "Thành Công", "Việt Tiến", "Xuân Hoà",
-            "Á Châu", "Bảo Long", "Đông Á", "Hưng Thịnh", "Kim Cương", "Long Hải", "Mekong", "Ngọc Lan",
-            "Phương Nam", "Sông Hàn", "Tây Nguyên", "Trường An", "Vạn Phúc", "Yên Bái", "Hải Âu"];
-        var customers = new List<Customer>();
-        for (var i = 0; i < names.Length; i++)
+        // Khách hàng: đa dạng loại hình, có cả cá nhân/hộ kinh doanh, một số bản ghi thiếu SĐT hoặc email như thực tế
+        var customerSeeds = new (string Name, CustomerType Type, string? Email, string? Phone, string? City, string? Industry, string? ContactName, string? ContactRole)[]
         {
+            ("Công ty CP Vật liệu Xây dựng Hoà Bình", CustomerType.Company, "muahang@vlxdhoabinh.vn", "0905184231", "Đà Nẵng", "Xây dựng", "Nguyễn Hoàng Nam", "Giám đốc"),
+            ("TNHH Thương mại & Dịch vụ Minh Khang", CustomerType.Company, "info@minhkhang.com.vn", "0913478920", "TP. Hồ Chí Minh", "Bán lẻ", "Lê Minh Thư", "Trưởng phòng mua hàng"),
+            ("Phòng khám Đa khoa Tâm Đức", CustomerType.Company, "hanhchinh@tamducclinic.vn", "02363891245", "Đà Nẵng", "Y tế", "BS. Trần Quang Huy", "Giám đốc chuyên môn"),
+            ("Cửa hàng Nội thất Gỗ Việt", CustomerType.Company, "goviet.dn@gmail.com", null, "Đà Nẵng", "Bán lẻ", "Võ Thị Hạnh", "Chủ cửa hàng"),
+            ("Công ty TNHH Logistics Cảng Xanh", CustomerType.Company, "ops@cangxanhlogistics.vn", "0988214509", "Hải Phòng", "Logistics", "Phạm Quốc Bảo", "Trưởng phòng vận hành"),
+            ("HTX Nông sản Sạch Tây Nguyên", CustomerType.Company, "htx.taynguyen@gmail.com", "0974551208", "Đắk Lắk", "Sản xuất", "Y Blưm Niê", "Chủ nhiệm HTX"),
+            ("Trường Mầm non Họa Mi", CustomerType.Company, "tuyensinh@mamnonhoami.edu.vn", "0903641782", "Hà Nội", "Giáo dục", "Đỗ Thu Trang", "Hiệu trưởng"),
+            ("Nguyễn Thanh Tùng", CustomerType.Individual, "tung.nt88@gmail.com", "0918732450", "TP. Hồ Chí Minh", "Bán lẻ", null, null),
+            ("Xưởng Cơ khí Chính xác Tân Tiến", CustomerType.Company, null, "0909412876", "Bình Dương", "Sản xuất", "Huỳnh Văn Dũng", "Quản đốc"),
+            ("Công ty CP Du lịch Biển Xanh", CustomerType.Company, "booking@bienxanhtravel.vn", "0935619044", "Khánh Hoà", "Du lịch", "Phan Thị Kim Oanh", "Phó giám đốc"),
+            ("Nhà hàng Hải sản Bến Cảng", CustomerType.Company, "bencang.seafood@gmail.com", null, "Đà Nẵng", "Du lịch", "Bùi Đức Thắng", "Quản lý"),
+            ("Công ty TNHH Thiết bị Y tế An Khang", CustomerType.Company, "sales@ankhangmed.vn", "0902554819", "Hà Nội", "Y tế", "Ngô Hải Yến", "Kế toán trưởng"),
+            ("Trần Thị Mai Hương", CustomerType.Individual, "maihuong.tran@outlook.com", null, "Cần Thơ", "Giáo dục", null, null),
+            ("Công ty CP Thực phẩm Đồng Xanh", CustomerType.Company, "contact@dongxanhfood.vn", "0962184930", "TP. Hồ Chí Minh", "Sản xuất", "Đặng Vũ Long", "Giám đốc kinh doanh"),
+            ("Trung tâm Anh ngữ Cầu Vồng", CustomerType.Company, "admin@cauvongenglish.edu.vn", "0938471102", "Huế", "Giáo dục", "Hoàng Ngọc Diệp", "Giám đốc trung tâm"),
+            ("Công ty TNHH Vận tải Phương Nam", CustomerType.Company, "dieuhanh@phuongnamtrans.vn", "0914889231", "Cần Thơ", "Logistics", "Lý Thành Nhân", "Trưởng phòng điều độ"),
+            ("Siêu thị Mini Mộc Lan", CustomerType.Company, "moclanmart@gmail.com", "0907312654", "TP. Hồ Chí Minh", "Bán lẻ", "Trương Mỹ Linh", "Chủ cơ sở"),
+            ("Công ty CP Tư vấn Tài chính Việt Hưng", CustomerType.Company, "hello@viethungfin.vn", "02439721408", "Hà Nội", "Tài chính", "Vũ Mạnh Cường", "Chuyên viên cấp cao"),
+            ("Phạm Văn Khải", CustomerType.Individual, null, "0979203418", "Hải Phòng", "Xây dựng", null, null),
+            ("Công ty TNHH Bao bì Sông Hàn", CustomerType.Company, "kinhdoanh@baobisonghan.vn", "0905874129", "Đà Nẵng", "Sản xuất", "Nguyễn Thị Thuỷ", "Trưởng phòng KD"),
+            ("Hiệu thuốc Gia Đình 24h", CustomerType.Company, "giadinh24h.pharma@gmail.com", null, "Hà Nội", "Y tế", "Đinh Văn Sơn", "Dược sĩ phụ trách"),
+            ("Công ty CP Kiến trúc Không Gian Mới", CustomerType.Company, "studio@khonggianmoi.vn", "0919334781", "TP. Hồ Chí Minh", "Xây dựng", "KTS. Lê Gia Huy", "Giám đốc thiết kế"),
+            ("Công ty TNHH Điện lạnh Á Châu", CustomerType.Company, "baogia@achaucooling.vn", "0932104855", "Bình Dương", "Sản xuất", "Tạ Minh Quân", "Phó giám đốc"),
+            ("Khách sạn Phố Cổ Hội An", CustomerType.Company, "gm@phocohoianhotel.vn", "02353914228", "Quảng Nam", "Du lịch", "Nguyễn Xuân Mai", "Tổng quản lý"),
+            ("Công ty TNHH Giải pháp Kho vận Mekong", CustomerType.Company, "ops@mekongwarehouse.vn", "0945781923", "Cần Thơ", "Logistics", "Trần Hữu Phước", "Trưởng kho"),
+            ("Lê Quốc Việt", CustomerType.Individual, "viet.lq92@gmail.com", "0983441209", null, null, null, null),
+            ("Công ty CP Thép Nam Việt", CustomerType.Company, "sales@thepnamviet.com.vn", "0908662314", "Hải Phòng", "Xây dựng", "Đoàn Văn Hải", "Giám đốc cung ứng"),
+            ("Công ty TNHH Mỹ phẩm Thảo Mộc", CustomerType.Company, "cskh@thaomocbeauty.vn", null, "TP. Hồ Chí Minh", "Bán lẻ", "Mai Phương Anh", "Founder"),
+            ("Trung tâm Tin học Bắc Trung Bộ", CustomerType.Company, "tinhoc.btb@gmail.com", "0912789430", "Huế", "Giáo dục", "Hồ Sỹ Tuấn", "Phó giám đốc"),
+            ("Công ty CP Chế biến Thuỷ sản Hải Âu", CustomerType.Company, "export@haiauseafood.vn", "0906448120", "Khánh Hoà", "Sản xuất", "Cao Văn Minh", "Giám đốc nhà máy"),
+        };
+
+        var customers = new List<Customer>();
+        for (var i = 0; i < customerSeeds.Length; i++)
+        {
+            var s = customerSeeds[i];
             var owner = sales[i % sales.Count];
             var c = new Customer
             {
                 Code = CodeGenerator.New("KH"),
-                Name = $"Công ty {names[i]}",
-                Type = CustomerType.Company,
-                Email = $"lienhe{i + 1}@{names[i].ToLowerInvariant().Replace(" ", "").Replace("đ", "d")}.demo.vn",
-                Phone = $"09{rnd.Next(10_000_000, 99_999_999)}",
-                City = cities[rnd.Next(cities.Length)],
-                Industry = industries[rnd.Next(industries.Length)],
+                Name = s.Name,
+                Type = s.Type,
+                Email = s.Email,
+                Phone = s.Phone,
+                City = s.City,
+                Industry = s.Industry,
                 Source = (LeadSource)rnd.Next(1, 8),
                 Status = (CustomerStatus)rnd.Next(1, 4),
                 OwnerId = owner.Id,
                 CreatedAt = now.AddDays(-rnd.Next(0, 330)),
-                Contacts =
-                [
-                    new Contact { FullName = $"Anh/Chị {names[i]}", Position = "Giám đốc", Phone = $"09{rnd.Next(10_000_000, 99_999_999)}", IsPrimary = true }
-                ]
+                Contacts = s.ContactName is null
+                    ? []
+                    : [new Contact { FullName = s.ContactName, Position = s.ContactRole, Phone = s.Phone, IsPrimary = true }]
             };
             customers.Add(c);
         }
         db.Customers.AddRange(customers);
 
-        // Cơ hội: trải đều 12 tháng gần nhất để biểu đồ doanh thu có dữ liệu
-        string[] oppTitles = ["Triển khai CRM", "Nâng cấp hệ thống ERP", "Gói bảo trì năm", "Đào tạo nhân sự", "Mua sắm máy chủ"];
+        // Cơ hội: trải đều 12 tháng gần nhất với số tiền lẻ thực tế
+        string[] oppTitles = [
+            "Triển khai CRM cho đội kinh doanh", "Nâng cấp phân hệ kế toán ERP",
+            "Gói bảo trì hệ thống năm 2026", "Đào tạo sử dụng phần mềm nội bộ",
+            "Cung cấp máy chủ và hạ tầng mạng", "Tích hợp tổng đài CSKH & CRM",
+            "Mở rộng thêm 15 tài khoản người dùng"
+        ];
         var opportunities = new List<Opportunity>();
         for (var i = 0; i < 70; i++)
         {
             var customer = customers[rnd.Next(customers.Count)];
             var stage = (OpportunityStage)rnd.Next(1, 7);
-            var amount = rnd.Next(2, 60) * 10_000_000m;
+            var amount = rnd.Next(18, 540) * 1_000_000m + rnd.Next(1, 19) * 50_000m;
             var opp = new Opportunity
             {
                 Code = CodeGenerator.New("CH"),
-                Title = $"{oppTitles[rnd.Next(oppTitles.Length)]} - {customer.Name}",
+                Title = $"{oppTitles[rnd.Next(oppTitles.Length)]} ({customer.Name})",
                 Customer = customer,
                 OwnerId = customer.OwnerId,
                 Amount = amount,
@@ -295,7 +328,7 @@ public class DatabaseSeeder(
                 Title = $"Hợp đồng dịch vụ bảo trì - {c.Name}",
                 CustomerId = c.Id,
                 Status = st,
-                Value = rnd.Next(3, 25) * 10_000_000m,
+                Value = rnd.Next(32, 245) * 1_000_000m + rnd.Next(1, 19) * 50_000m,
                 StartDate = start,
                 EndDate = i == 2 ? now.AddDays(12) : start.AddMonths(12),
                 SignedDate = st is ContractStatus.Active or ContractStatus.Terminated ? start : null,

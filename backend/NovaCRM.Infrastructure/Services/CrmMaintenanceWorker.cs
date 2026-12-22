@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NovaCRM.Application.Common;
 using NovaCRM.Application.Common.Interfaces;
 using NovaCRM.Domain.Entities;
 using NovaCRM.Domain.Enums;
@@ -63,7 +64,7 @@ public class CrmMaintenanceWorker(
         var realtime = scope.ServiceProvider.GetService<IRealtimeNotifier>();
 
         var now = DateTime.UtcNow;
-        var todayStart = now.Date; // Báo giá hiệu lực đến 11/12 vẫn hợp lệ trọn ngày 11/12, chỉ hết hạn từ 00:00 ngày 12/12
+        var todayStart = BusinessTime.TodayStartUtc(); // Báo giá hiệu lực đến 11/12 vẫn hợp lệ trọn ngày 11/12 giờ Việt Nam, chỉ hết hạn từ 00:00 ngày 12/12 giờ VN
 
         // 1. Tự chuyển báo giá hết hạn
         var expiredQuotes = await db.Quotes
@@ -108,7 +109,7 @@ public class CrmMaintenanceWorker(
 
         // 3. Nhắc việc qua email mỗi ngày theo từng nhân viên (1 người lỗi không làm mất nhắc việc của người còn lại)
         var remindersSent = 0;
-        var today = DateOnly.FromDateTime(now);
+        var today = BusinessTime.ToVietnamDate(now);
         if (_reminderDate != today)
         {
             _reminderDate = today;
@@ -139,7 +140,7 @@ public class CrmMaintenanceWorker(
                 var rows = string.Join("", group.OrderBy(x => x.DueDate).Select(a =>
                     $"<li><strong>{System.Net.WebUtility.HtmlEncode(a.Subject)}</strong>" +
                     $"{(a.CustomerName is not null ? $" — {System.Net.WebUtility.HtmlEncode(a.CustomerName)}" : "")} " +
-                    $"({a.DueDate:dd/MM/yyyy HH:mm})</li>"));
+                    $"({BusinessTime.FormatDateTime(a.DueDate)})</li>"));
 
                 var html = $"""
                     <div style="font-family:sans-serif;line-height:1.6">

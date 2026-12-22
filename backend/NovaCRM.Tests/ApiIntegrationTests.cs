@@ -20,7 +20,9 @@ using NovaCRM.Application.Features.AuditLogs;
 using NovaCRM.Application.Features.Auth;
 using NovaCRM.Application.Features.Contracts;
 using NovaCRM.Application.Features.Customers;
+using NovaCRM.Application.Features.Dashboard;
 using NovaCRM.Application.Features.Employees;
+using NovaCRM.Application.Features.Kpi;
 using NovaCRM.Application.Features.Notes;
 using NovaCRM.Application.Features.Opportunities;
 using NovaCRM.Application.Features.Quotes;
@@ -502,7 +504,7 @@ public class ApiIntegrationTests(NovaCrmFactory factory) : IClassFixture<NovaCrm
         var qRes = await sales.PostAsJsonAsync("/api/quotes", new QuoteRequest
         {
             CustomerId = cust.Id,
-            ValidUntil = DateTime.UtcNow.Date, // Hết hạn CUỐI ngày hôm nay — worker KHÔNG được hết hạn sớm!
+            ValidUntil = BusinessTime.TodayStartUtc(), // Hết hạn CUỐI ngày hôm nay theo giờ VN — worker KHÔNG được hết hạn sớm!
             TaxPercent = 10,
             Items = [new QuoteItemRequest { Description = "Gói ERP Enterprise", Quantity = 1, UnitPrice = 100_000_000m, DiscountPercent = 25 }]
         });
@@ -644,5 +646,146 @@ public class ApiIntegrationTests(NovaCrmFactory factory) : IClassFixture<NovaCrm
 
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/audit-logs")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/recycle-bin")).StatusCode);
+    }
+
+    [Fact]
+    public async Task QuoteEmail_PrintsVietnamDate_AndBlocksExpiredOrRejectedQuotes()
+    {
+        var (sales, _, _) = await factory.LoginAsAsync("sales1@novacrm.local", "Demo@12345");
+        var custPage = (await sales.GetFromJsonAsync<PagedResult<CustomerListItem>>("/api/customers?pageSize=5", NovaCrmFactory.JsonOptions))!;
+        var cust = custPage.Items[0];
+
+        // 00:00 giờ VN ngày 31/12 năm sau = 17:00 UTC ngày 30/12 năm sau (tái hiện đúng payload từ Quotes.tsx)
+        var targetYear = BusinessTime.NowVietnam.Year + 1;
+        var issueVnMidnightUtc = BusinessTime.StartOfDayUtc(new DateOnly(targetYear, 12, 1));
+        var validVnMidnightUtc = BusinessTime.StartOfDayUtc(new DateOnly(targetYear, 12, 31));
+
+        var createRes = await sales.PostAsJsonAsync("/api/quotes", new QuoteRequest
+        {
+            CustomerId = cust.Id,
+            IssueDate = issueVnMidnightUtc,
+            ValidUntil = validVnMidnightUtc,
+            TaxPercent = 10,
+            Items = [new QuoteItemRequest { Description = "Gói tư vấn CRM", Quantity = 1, UnitPrice = 20_000_000m, DiscountPercent = 5 }]
+        });
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+        var quote = (await createRes.Content.ReadFromJsonAsync<QuoteDetail>(NovaCrmFactory.JsonOptions))!;
+
+        var emailTo = $"quote-vn-{Guid.NewGuid():N}@test.vn";
+        var sendRes = await sales.PostAsJsonAsync($"/api/quotes/{quote.Id}/send-email", new SendQuoteEmailRequest
+        {
+            RecipientEmail = emailTo
+        });
+        Assert.Equal(HttpStatusCode.NoContent, sendRes.StatusCode);
+
+        var captured = factory.EmailCapture.Sent.LastOrDefault(e => e.To == emailTo);
+        Assert.NotNull(captured);
+        Assert.Contains($"01/12/{targetYear}", captured!.HtmlBody);
+        Assert.Contains($"31/12/{targetYear}", captured.HtmlBody);
+        Assert.DoesNotContain($"30/12/{targetYear}", captured.HtmlBody);
+
+        // Chuyển sang Rejected → gửi email phải bị chặn 400!
+        Assert.Equal(HttpStatusCode.OK, (await sales.PatchAsJsonAsync($"/api/quotes/{quote.Id}/status", new ChangeQuoteStatusRequest { Status = QuoteStatus.Rejected })).StatusCode);
+        var sendRejected = await sales.PostAsJsonAsync($"/api/quotes/{quote.Id}/send-email", new SendQuoteEmailRequest { RecipientEmail = emailTo });
+        Assert.Equal(HttpStatusCode.BadRequest, sendRejected.StatusCode);
+
+        // Tạo báo giá mới rồi chuyển sang Expired → gửi email phải bị chặn 400!
+        var createRes2 = await sales.PostAsJsonAsync("/api/quotes", new QuoteRequest
+        {
+            CustomerId = cust.Id,
+            IssueDate = issueVnMidnightUtc,
+            ValidUntil = validVnMidnightUtc,
+            TaxPercent = 10,
+            Items = [new QuoteItemRequest { Description = "Gói bảo trì", Quantity = 1, UnitPrice = 10_000_000m }]
+        });
+        Assert.Equal(HttpStatusCode.Created, createRes2.StatusCode);
+        var quote2 = (await createRes2.Content.ReadFromJsonAsync<QuoteDetail>(NovaCrmFactory.JsonOptions))!;
+        Assert.Equal(HttpStatusCode.OK, (await sales.PatchAsJsonAsync($"/api/quotes/{quote2.Id}/status", new ChangeQuoteStatusRequest { Status = QuoteStatus.Expired })).StatusCode);
+
+        var sendExpired = await sales.PostAsJsonAsync($"/api/quotes/{quote2.Id}/send-email", new SendQuoteEmailRequest { RecipientEmail = emailTo });
+        Assert.Equal(HttpStatusCode.BadRequest, sendExpired.StatusCode);
+    }
+
+    [Fact]
+    public async Task Dashboard_SeparatesOverdueAndUpcomingActivities()
+    {
+        var (sales, auth, _) = await factory.LoginAsAsync("sales1@novacrm.local", "Demo@12345");
+        var empId = auth.User.EmployeeId!.Value;
+        var upcomingSubject = $"Lịch sắp tới {Guid.NewGuid():N}";
+        var now = DateTime.UtcNow;
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            for (var i = 1; i <= 12; i++)
+            {
+                db.Activities.Add(new Domain.Entities.Activity
+                {
+                    Type = ActivityType.Call,
+                    Subject = $"Việc quá hạn #{i}",
+                    Status = ActivityStatus.Planned,
+                    Priority = Priority.Normal,
+                    DueDate = now.AddDays(-10 - i),
+                    AssignedToId = empId
+                });
+            }
+            db.Activities.Add(new Domain.Entities.Activity
+            {
+                Type = ActivityType.Meeting,
+                Subject = upcomingSubject,
+                Status = ActivityStatus.Planned,
+                Priority = Priority.High,
+                DueDate = now.AddMinutes(30),
+                AssignedToId = empId
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var dash = (await sales.GetFromJsonAsync<DashboardDto>("/api/dashboard", NovaCrmFactory.JsonOptions))!;
+        Assert.NotEmpty(dash.OverdueActivities);
+        Assert.All(dash.OverdueActivities, a => Assert.True(a.IsOverdue));
+        Assert.NotEmpty(dash.UpcomingActivities);
+        Assert.All(dash.UpcomingActivities, a => Assert.False(a.IsOverdue));
+        Assert.Contains(dash.UpcomingActivities, a => a.Subject == upcomingSubject);
+    }
+
+    [Fact]
+    public async Task Revenue_CountsEarlyMorningFirstOfMonthVietnam_InCurrentVietnamMonth()
+    {
+        var (manager, _, _) = await factory.LoginAsAsync("manager@novacrm.local", "Demo@12345");
+        var custPage = (await manager.GetFromJsonAsync<PagedResult<CustomerListItem>>("/api/customers?pageSize=5", NovaCrmFactory.JsonOptions))!;
+        var empPage = (await manager.GetFromJsonAsync<PagedResult<EmployeeDto>>("/api/employees?pageSize=50", NovaCrmFactory.JsonOptions))!;
+        var salesEmp = empPage.Items.First(e => e.Email == "sales1@novacrm.local");
+
+        // Chọn 1 năm xa để không trùng dữ liệu seed; 02:30 sáng ngày 01/05 giờ VN = 19:30 ngày 30/04 UTC
+        const int testYear = 2042;
+        const decimal dealAmount = 77_000_000m;
+        var closeUtc = new DateTime(testYear, 4, 30, 19, 30, 0, DateTimeKind.Utc);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.Opportunities.Add(new Domain.Entities.Opportunity
+            {
+                Code = CodeGenerator.New("CH"),
+                Title = "Thương vụ 2h30 sáng mùng 1 tháng 5 giờ VN",
+                CustomerId = custPage.Items[0].Id,
+                OwnerId = salesEmp.Id,
+                Stage = OpportunityStage.Won,
+                Probability = 100,
+                Amount = dealAmount,
+                ActualCloseDate = closeUtc
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var kpiApril = (await manager.GetFromJsonAsync<List<EmployeeKpiDto>>($"/api/kpi/monthly?year={testYear}&month=4", NovaCrmFactory.JsonOptions))!;
+        var kpiMay = (await manager.GetFromJsonAsync<List<EmployeeKpiDto>>($"/api/kpi/monthly?year={testYear}&month=5", NovaCrmFactory.JsonOptions))!;
+        Assert.Equal(0m, kpiApril.First(x => x.EmployeeId == salesEmp.Id).Actual);
+        Assert.Equal(dealAmount, kpiMay.First(x => x.EmployeeId == salesEmp.Id).Actual);
+
+        var report = (await manager.GetFromJsonAsync<ReportOverviewDto>($"/api/reports/overview?year={testYear}", NovaCrmFactory.JsonOptions))!;
+        Assert.Equal(0m, report.MonthlyPerformance.First(m => m.Month == 4).Revenue);
+        Assert.Equal(dealAmount, report.MonthlyPerformance.First(m => m.Month == 5).Revenue);
     }
 }

@@ -182,6 +182,15 @@ public class QuoteService(
             .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException("báo giá", id);
 
+        if (quote.Status is QuoteStatus.Expired or QuoteStatus.Rejected)
+            throw new DomainException("Không thể gửi email cho báo giá đã hết hạn hoặc bị khách hàng từ chối.");
+
+        if (quote.Status is not (QuoteStatus.Draft or QuoteStatus.Sent))
+            throw new DomainException("Chỉ có thể gửi email cho báo giá ở trạng thái Nháp hoặc Đã gửi.");
+
+        if (BusinessTime.ToVietnamDate(quote.ValidUntil) < BusinessTime.ToVietnamDate(DateTime.UtcNow))
+            throw new DomainException("Báo giá đã quá ngày hiệu lực, vui lòng gia hạn trước khi gửi email.");
+
         if (quote.RequiresApproval && quote.ApprovalStatus != QuoteApprovalStatus.Approved && !user.CanViewAll)
             throw new DomainException("Báo giá cần được Quản lý phê duyệt trước khi gửi email cho khách hàng.");
 
@@ -212,7 +221,7 @@ public class QuoteService(
               <h2>Báo giá {WebUtility.HtmlEncode(quote.Code)} — NovaCRM</h2>
               <p>Kính gửi <strong>{WebUtility.HtmlEncode(quote.Customer.Name)}</strong>,</p>
               {extra}
-              <p>Ngày lập: {quote.IssueDate:dd/MM/yyyy} · Hiệu lực đến: <strong>{quote.ValidUntil:dd/MM/yyyy}</strong></p>
+              <p>Ngày lập: {BusinessTime.FormatDate(quote.IssueDate)} · Hiệu lực đến: <strong>{BusinessTime.FormatDate(quote.ValidUntil)}</strong></p>
               <table style="border-collapse:collapse;width:100%;font-size:14px">
                 <thead>
                   <tr style="background:#f8fafc">
@@ -236,7 +245,7 @@ public class QuoteService(
         await emailSender.SendAsync(toEmail, $"[NovaCRM] Báo giá {quote.Code} gửi {quote.Customer.Name}", html, ct);
 
         if (quote.Status == QuoteStatus.Draft)
-            quote.Status = QuoteStatus.Sent;
+            quote.TransitionTo(QuoteStatus.Sent, user.CanViewAll, user.UserId, user.FullName, settings.QuoteApprovalDiscountThreshold);
 
         db.AuditLogs.Add(new AuditLog
         {
@@ -274,7 +283,7 @@ public class QuoteService(
         if (!await db.Customers.AnyAsync(c => c.Id == r.CustomerId && (all || c.OwnerId == emp), ct))
             throw new NotFoundException("khách hàng", r.CustomerId);
 
-        if (r.ValidUntil.Date < (r.IssueDate ?? DateTime.UtcNow).Date)
+        if (BusinessTime.ToVietnamDate(r.ValidUntil) < BusinessTime.ToVietnamDate(r.IssueDate ?? DateTime.UtcNow))
             throw new DomainException("Ngày hết hạn báo giá phải sau hoặc bằng ngày lập.");
 
         if (r.OpportunityId is { } oppId &&
@@ -317,8 +326,8 @@ public class QuoteService(
     {
         q.CustomerId = r.CustomerId;
         q.OpportunityId = r.OpportunityId;
-        q.IssueDate = r.IssueDate ?? DateTime.UtcNow;
-        q.ValidUntil = r.ValidUntil;
+        q.IssueDate = r.IssueDate.HasValue ? BusinessTime.NormalizeToUtc(r.IssueDate.Value) : DateTime.UtcNow;
+        q.ValidUntil = BusinessTime.NormalizeToUtc(r.ValidUntil);
         q.TaxPercent = r.TaxPercent;
         q.Notes = string.IsNullOrWhiteSpace(r.Notes) ? null : r.Notes.Trim();
     }

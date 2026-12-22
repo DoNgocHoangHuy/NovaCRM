@@ -153,7 +153,7 @@ export default function AuditLogs() {
           variant="dialog"
           wide
           title="Chi tiết thay đổi dữ liệu (Diff)"
-          subtitle={`${selected.userName} · ${dateTime(selected.createdAt)} · ${selected.summary}`}
+          subtitle={`${selected.userName}, ${dateTime(selected.createdAt)} — ${selected.summary}`}
           onClose={() => setSelected(null)}
         >
           {diffKeys.length === 0 ? (

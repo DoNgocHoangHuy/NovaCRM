@@ -7,7 +7,8 @@ import type { AuthState } from '../auth/useAuth'
 import { ConfirmProvider } from '../components/ConfirmDialog'
 import { ToastProvider } from '../components/Toast'
 import Contracts from '../pages/Contracts'
-import { ForgotPasswordPage } from '../pages/Login'
+import Dashboard from '../pages/Dashboard'
+import Login, { ForgotPasswordPage } from '../pages/Login'
 import Quotes from '../pages/Quotes'
 import RecycleBin from '../pages/RecycleBin'
 
@@ -126,5 +127,68 @@ describe('NovaCRM Page Integration Tests', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Xoá hẳn/i })).toBeInTheDocument()
     })
+  })
+
+  it('Login hides quick-login demo credentials when VITE_DEMO is not enabled and avoids decorative AI copy', () => {
+    renderWithProviders(<Login />)
+    expect(screen.queryByText(/Truy cập nhanh bản dùng thử/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Sales 1/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Mọi thương vụ/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Bảo mật phiên JWT/i)).not.toBeInTheDocument()
+    expect(screen.getByPlaceholderText('name@novacrm.local')).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Đăng nhập' })).toBeInTheDocument()
+  })
+
+  it('Quotes page shows active filter chips and actionable empty state button', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+      Promise.resolve(jsonRes({ items: [], page: 1, pageSize: 15, totalCount: 0, totalPages: 0 })),
+    )
+
+    const { unmount } = renderWithProviders(<Quotes />, 'Manager', ['/quotes'])
+    await waitFor(() => {
+      expect(screen.getByText('Chưa có báo giá nào.')).toBeInTheDocument()
+    })
+    expect(screen.getAllByRole('button', { name: /Tạo báo giá/i }).length).toBeGreaterThanOrEqual(2)
+    unmount()
+
+    renderWithProviders(<Quotes />, 'Manager', ['/quotes?status=Draft'])
+    await waitFor(() => {
+      expect(screen.getByText('Trạng thái: Nháp')).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: /Xoá lọc Trạng thái: Nháp/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Xoá bộ lọc' })).toBeInTheDocument()
+  })
+
+  it('Dashboard separates upcoming and overdue activities into distinct tabs', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonRes({
+      summary: {
+        totalCustomers: 10, newCustomersThisMonth: 2, openOpportunities: 3,
+        pipelineValue: 500_000_000, weightedPipelineValue: 250_000_000,
+        revenueThisMonth: 100_000_000, revenueLastMonth: 80_000_000, revenueGrowthPercent: 25,
+        winRatePercent: 50, activeContracts: 4, pendingActivities: 32, overdueActivities: 30,
+        targetThisMonth: 200_000_000, targetAchievementPercent: 50,
+      },
+      revenueByMonth: [{ month: '2026-12', revenue: 100_000_000, target: 200_000_000 }],
+      pipelineByStage: [],
+      topSalespeople: [],
+      customersBySource: [],
+      customersByStatus: [],
+      upcomingActivities: [
+        { id: 'u1', type: 'Meeting', subject: 'Họp demo tuần tới', dueDate: '2026-12-25T02:00:00Z', customerName: 'Công ty ABC', isOverdue: false },
+      ],
+      overdueActivities: [
+        { id: 'o1', type: 'Call', subject: 'Gọi lại khách quá hạn', dueDate: '2026-11-01T02:00:00Z', customerName: 'Công ty XYZ', isOverdue: true },
+      ],
+    }))
+
+    renderWithProviders(<Dashboard />, 'Manager')
+    await waitFor(() => {
+      expect(screen.getByText('Họp demo tuần tới')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Gọi lại khách quá hạn')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Quá hạn \(30\)/i }))
+    expect(screen.getByText('Gọi lại khách quá hạn')).toBeInTheDocument()
+    expect(screen.queryByText('Họp demo tuần tới')).not.toBeInTheDocument()
   })
 })

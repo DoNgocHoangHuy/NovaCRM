@@ -1,3 +1,4 @@
+using NovaCRM.Application.Common;
 using NovaCRM.Application.Features.Reports;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,7 +10,7 @@ public class ReportsController(IReportService service) : ControllerBase
 {
     [HttpGet("overview")]
     public async Task<ActionResult<ReportOverviewDto>> Overview([FromQuery] int? year, CancellationToken ct) =>
-        Ok(await service.GetOverviewAsync(year ?? DateTime.UtcNow.Year, ct));
+        Ok(await service.GetOverviewAsync(year ?? BusinessTime.NowVietnam.Year, ct));
 
     /// <summary>Xuất file CSV (UTF-8 BOM mở chuẩn trong Excel) cho customers, opportunities, quotes, contracts, kpi.</summary>
     [HttpGet("export/{entity}")]

@@ -53,10 +53,10 @@ export const priorities = Object.keys(priorityLabel) as Priority[]
 export type Tone = 'gray' | 'blue' | 'green' | 'amber' | 'red' | 'purple'
 const tones: Record<string, Tone> = {
   Lead: 'gray', Prospect: 'blue', Customer: 'green', Churned: 'red',
-  Draft: 'gray', PendingApproval: 'amber', Sent: 'blue', Accepted: 'green', Rejected: 'red', Expired: 'amber',
+  Draft: 'gray', PendingApproval: 'amber', Sent: 'blue', Accepted: 'green', Rejected: 'red', Expired: 'red',
   None: 'gray', Pending: 'amber', Approved: 'green',
   Paid: 'green', Overdue: 'red',
-  PendingSignature: 'amber', Active: 'green', Completed: 'purple', Terminated: 'red',
+  PendingSignature: 'amber', Active: 'green', Completed: 'green', Terminated: 'red',
   Planned: 'blue', Cancelled: 'gray',
   Prospecting: 'gray', Qualification: 'blue', Proposal: 'purple', Negotiation: 'amber', Won: 'green', Lost: 'red',
   Low: 'gray', Normal: 'blue', High: 'amber', Urgent: 'red',

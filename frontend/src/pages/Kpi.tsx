@@ -97,7 +97,7 @@ export default function Kpi() {
       </div>
 
       {target && (
-        <Modal variant="dialog" title="Đặt chỉ tiêu doanh thu" subtitle={`${target.name} · tháng ${month}/${year}`} onClose={() => setTarget(null)}>
+        <Modal variant="dialog" title="Đặt chỉ tiêu doanh thu" subtitle={`${target.name}, tháng ${month}/${year}`} onClose={() => setTarget(null)}>
           <form onSubmit={(e) => void save(e)}>
             {formError && <ErrorBox message={formError} />}
             <Field label="Chỉ tiêu doanh thu (₫)">
@@ -112,7 +112,7 @@ export default function Kpi() {
       )}
 
       {yearly && (
-        <Modal wide title={`KPI 12 tháng · ${yearly.name}`} subtitle={`Năm ${yearly.year}`} onClose={() => setYearly(null)}>
+        <Modal wide title={`KPI 12 tháng — ${yearly.name}`} subtitle={`Năm ${yearly.year}`} onClose={() => setYearly(null)}>
           <div className="status-bar">
             <span className="muted">Chọn năm theo dõi:</span>
             <div className="inline-actions">

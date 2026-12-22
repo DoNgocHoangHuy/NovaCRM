@@ -316,7 +316,7 @@ export default function Layout() {
                 <div className="popover">
                   <div className="popover-head">
                     <strong>Nhắc việc &amp; Cảnh báo</strong>
-                    <span className="muted mono">{notifCount}</span>
+                    <span className="muted num">{notifCount}</span>
                   </div>
                   <div className="popover-body">
                     {notifications.data?.items.length ? (
@@ -328,7 +328,7 @@ export default function Layout() {
                           onClick={() => { setBellOpen(false); navigate(n.link) }}
                         >
                           <div className="notif-title">{n.title}</div>
-                          <div className="notif-sub">{n.subtitle} · <span className="mono">{dateTime(n.date)}</span></div>
+                          <div className="notif-sub">{n.subtitle}, <span className="num">{dateTime(n.date)}</span></div>
                         </button>
                       ))
                     ) : (

@@ -5,7 +5,7 @@ import type { Employee, EntityNoteItem, Paged } from '../api/types'
 import { dateTime } from '../format'
 import { useApi } from '../hooks'
 import { Icon } from './icons'
-import { Avatar, ErrorBox } from './ui'
+import { Avatar, ErrorBox, Loading } from './ui'
 import { useToast } from './useToast'
 
 export function NotesPanel({ entityType, entityId, onChanged }: {
@@ -128,7 +128,7 @@ export function NotesPanel({ entityType, entityId, onChanged }: {
       <div className="divider" />
 
       {notes.loading ? (
-        <div className="muted">Đang tải ghi chú…</div>
+        <Loading />
       ) : !notes.data?.length ? (
         <div className="empty" style={{ padding: 20 }}>Chưa có ghi chú trao đổi nào.</div>
       ) : (

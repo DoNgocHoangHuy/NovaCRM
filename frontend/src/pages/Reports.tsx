@@ -7,7 +7,7 @@ import type { ReportOverview } from '../api/types'
 import { Icon } from '../components/icons'
 import { Badge, ErrorBox, Loading, PageHeader } from '../components/ui'
 import { useToast } from '../components/useToast'
-import { compact, date, money } from '../format'
+import { compact, date, money, num, percent } from '../format'
 import { useApi } from '../hooks'
 import { stageLabel } from '../labels'
 
@@ -40,7 +40,7 @@ export default function Reports() {
       <PageHeader title="Báo cáo & Phân tích" subtitle="Tổng hợp hiệu suất kinh doanh, phễu chuyển đổi và xuất dữ liệu CSV UTF-8">
         <div className="inline-actions">
           <button type="button" className="btn small" onClick={() => setYear((y) => y - 1)}>‹ {year - 1}</button>
-          <span className="mono" style={{ minWidth: 48, textAlign: 'center', fontWeight: 500 }}>{year}</span>
+          <span className="num" style={{ minWidth: 48, textAlign: 'center', fontWeight: 600 }}>{year}</span>
           <button type="button" className="btn small" onClick={() => setYear((y) => y + 1)}>{year + 1} ›</button>
         </div>
       </PageHeader>
@@ -80,12 +80,12 @@ export default function Reports() {
             <div className="card stat">
               <div className="label">Doanh thu năm {d.year}</div>
               <div className="value num accent">{compact(d.totalRevenue)}</div>
-              <div className="sub muted">Chỉ tiêu {compact(d.totalTarget)} · {d.achievementPercent}%</div>
+              <div className="sub muted">Chỉ tiêu {compact(d.totalTarget)}, đạt {percent(d.achievementPercent)}</div>
             </div>
             <div className="card stat">
               <div className="label">Tỷ lệ chốt thắng</div>
-              <div className="value num">{d.winRatePercent}%</div>
-              <div className="sub muted">{d.totalWonDeals} thắng · {d.totalLostDeals} thất bại</div>
+              <div className="value num">{percent(d.winRatePercent)}</div>
+              <div className="sub muted">{d.totalWonDeals} thắng, {d.totalLostDeals} thất bại</div>
             </div>
             <div className="card stat">
               <div className="label">Giá trị trung bình / cơ hội</div>
@@ -118,6 +118,7 @@ export default function Reports() {
                     ))}
                   </Bar>
                   <Line
+                    type="linear"
                     dataKey="target"
                     name="Chỉ tiêu"
                     stroke="var(--chart-target)"
@@ -139,8 +140,8 @@ export default function Reports() {
                         <span className={`status-dot stage-dot-${f.stage}`} />
                         {stageLabel[f.stage]}
                       </span>
-                      <span className="bar-item-val">
-                        {f.count} ({f.sharePercent}%) · {compact(f.amount)}
+                      <span className="bar-item-val num">
+                        {f.count} ({percent(f.sharePercent)}), {compact(f.amount)}
                       </span>
                     </div>
                     <div className="bar-track">
@@ -208,8 +209,8 @@ export default function Reports() {
                       {d.topProducts.map((p) => (
                         <tr key={p.productName}>
                           <td><strong>{p.productName}</strong></td>
-                          <td className="right mono">{p.totalQuantity}</td>
-                          <td className="right nowrap mono">{money(p.totalRevenue)}</td>
+                          <td className="right num">{num(p.totalQuantity)}</td>
+                          <td className="right nowrap num">{money(p.totalRevenue)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -229,11 +230,11 @@ export default function Reports() {
                           <span className="code">{c.code}</span>
                           <strong>{c.customerName}</strong>
                         </div>
-                        <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{c.title} · <span className="mono">{money(c.value)}</span></div>
+                        <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{c.title}, <span className="num">{money(c.value)}</span></div>
                       </div>
                       <div className="right nowrap">
                         <Badge value={c.daysRemaining <= 14 ? 'Terminated' : 'PendingSignature'} label={`Còn ${c.daysRemaining} ngày`} />
-                        <div className="muted mono" style={{ fontSize: 12, marginTop: 2 }}>{date(c.endDate)}</div>
+                        <div className="muted num" style={{ fontSize: 12, marginTop: 2 }}>{date(c.endDate)}</div>
                       </div>
                     </div>
                   ))}

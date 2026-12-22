@@ -14,7 +14,7 @@ public class KpiController(IKpiService service) : ControllerBase
     public async Task<ActionResult<IReadOnlyList<EmployeeKpiDto>>> Monthly(
         [FromQuery] int? year, [FromQuery] int? month, CancellationToken ct)
     {
-        var now = DateTime.UtcNow;
+        var now = BusinessTime.NowVietnam;
         return Ok(await service.GetMonthlyKpiAsync(year ?? now.Year, month ?? now.Month, ct));
     }
 
@@ -22,7 +22,7 @@ public class KpiController(IKpiService service) : ControllerBase
     [HttpGet("employees/{employeeId:guid}")]
     public async Task<ActionResult<IReadOnlyList<MonthlyKpiDto>>> EmployeeYear(
         Guid employeeId, [FromQuery] int? year, CancellationToken ct) =>
-        Ok(await service.GetEmployeeYearAsync(employeeId, year ?? DateTime.UtcNow.Year, ct));
+        Ok(await service.GetEmployeeYearAsync(employeeId, year ?? BusinessTime.NowVietnam.Year, ct));
 
     /// <summary>Đặt/cập nhật chỉ tiêu doanh thu tháng cho nhân viên.</summary>
     [HttpPut("targets")]

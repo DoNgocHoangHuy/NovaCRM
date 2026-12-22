@@ -67,7 +67,7 @@ export function CustomerCombobox({
           setOptions(res.items.map((c) => ({
             id: c.id,
             label: `${c.name} (${c.code})`,
-            sub: [c.phone, c.email].filter(Boolean).join(' · ') || undefined,
+            sub: [c.phone, c.email].filter(Boolean).join(', ') || undefined,
           })))
           setActiveIdx(0)
           setLoadedKey(searchKey)

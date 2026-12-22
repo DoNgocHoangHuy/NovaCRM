@@ -7,7 +7,9 @@ RUN npm ci
 
 COPY . .
 ARG VITE_API_URL=""
+ARG VITE_DEMO="false"
 ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_DEMO=$VITE_DEMO
 RUN npm run build
 
 # Stage 2: Serve via non-root Nginx + Reverse Proxy /api & /hubs -> backend

@@ -15,8 +15,8 @@ public class KpiService(IApplicationDbContext db, ICurrentUser user) : IKpiServi
     public async Task<IReadOnlyList<EmployeeKpiDto>> GetMonthlyKpiAsync(int year, int month, CancellationToken ct = default)
     {
         ValidatePeriod(year, month);
-        var start = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
-        var end = start.AddMonths(1);
+        var start = BusinessTime.StartOfMonthUtc(year, month);
+        var end = BusinessTime.StartOfNextMonthUtc(year, month);
 
         var all = user.CanViewAll;
         var emp = user.EmployeeId;
@@ -63,8 +63,8 @@ public class KpiService(IApplicationDbContext db, ICurrentUser user) : IKpiServi
         if (!user.CanViewAll && employeeId != user.EmployeeId)
             throw new ForbiddenException("Bạn chỉ được xem KPI của chính mình.");
 
-        var start = new DateTime(year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-        var end = start.AddYears(1);
+        var start = BusinessTime.StartOfYearUtc(year);
+        var end = BusinessTime.StartOfYearUtc(year + 1);
 
         var targets = await db.SalesTargets
             .Where(t => t.EmployeeId == employeeId && t.Year == year)
@@ -77,7 +77,7 @@ public class KpiService(IApplicationDbContext db, ICurrentUser user) : IKpiServi
             .ToListAsync(ct);
 
         var actualByMonth = closed
-            .GroupBy(x => x.ActualCloseDate!.Value.Month)
+            .GroupBy(x => BusinessTime.ToVietnamTime(x.ActualCloseDate!.Value).Month)
             .ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
 
         return Enumerable.Range(1, 12).Select(m =>

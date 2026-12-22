@@ -13,7 +13,7 @@ import { NotesPanel } from '../components/NotesPanel'
 import { Avatar, Badge, ErrorBox, Field, Loading, Modal, PageHeader, Pagination, SearchBox, SortableTh } from '../components/ui'
 import { useConfirm } from '../components/useConfirm'
 import { useToast } from '../components/useToast'
-import { compact, date, money, toDateInput } from '../format'
+import { compact, date, money, toDateInput, toDateOnlyIso } from '../format'
 import { useApi } from '../hooks'
 import { stageLabel, stages } from '../labels'
 import { subscribeRealtime } from '../realtime/hub'
@@ -227,7 +227,7 @@ export default function Pipeline() {
         ownerId: isManager ? (form.ownerId || null) : null,
         amount: Number(form.amount) || 0,
         probability: form.probability === '' ? null : Number(form.probability),
-        expectedCloseDate: form.expectedCloseDate ? new Date(`${form.expectedCloseDate}T00:00:00`).toISOString() : null,
+        expectedCloseDate: form.expectedCloseDate ? toDateOnlyIso(form.expectedCloseDate) : null,
         description: form.description || null,
         rowVersion: form.rowVersion ?? null,
       }
@@ -320,7 +320,7 @@ export default function Pipeline() {
                       <div className="amount num">{money(o.amount)}</div>
                       <div className="deal-prob"><span style={{ width: `${o.probability}%` }} /></div>
                       <div className="meta">
-                        <span className="mono">{o.probability}% · {date(o.expectedCloseDate)}</span>
+                        <span className="num">{o.probability}%, {date(o.expectedCloseDate)}</span>
                         {o.ownerName ? <Avatar name={o.ownerName} size={24} /> : <span>—</span>}
                       </div>
                       {/* Hỗ trợ thao tác cảm ứng trên mobile/tablet không dùng HTML5 Drag & Drop */}
@@ -401,7 +401,7 @@ export default function Pipeline() {
       )}
 
       {detail && (
-        <Modal wide title={detail.title} subtitle={`${detail.code} · ${detail.customerName}`} onClose={() => setDetail(null)}>
+        <Modal wide title={detail.title} subtitle={`${detail.code}, ${detail.customerName}`} onClose={() => setDetail(null)}>
           {actionError && <ErrorBox message={actionError} />}
 
           <div className="status-bar">

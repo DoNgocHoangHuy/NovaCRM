@@ -1,3 +1,4 @@
+using NovaCRM.Application.Common;
 using NovaCRM.Application.Common.Interfaces;
 using NovaCRM.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -13,9 +14,14 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser user) : IDa
         var emp = user.EmployeeId;
 
         var now = DateTime.UtcNow;
-        var monthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
-        var lastMonthStart = monthStart.AddMonths(-1);
-        var windowStart = monthStart.AddMonths(-11); // 12 tháng gần nhất
+        var nowVn = BusinessTime.ToVietnamTime(now);
+        var currentMonthVn = new DateOnly(nowVn.Year, nowVn.Month, 1);
+        var lastMonthVn = currentMonthVn.AddMonths(-1);
+        var windowStartVn = currentMonthVn.AddMonths(-11); // 12 tháng gần nhất theo giờ Việt Nam
+
+        var monthStart = BusinessTime.StartOfDayUtc(currentMonthVn);
+        var lastMonthStart = BusinessTime.StartOfDayUtc(lastMonthVn);
+        var windowStart = BusinessTime.StartOfDayUtc(windowStartVn);
 
         var customers = db.Customers.Where(c => all || c.OwnerId == emp);
         var opps = db.Opportunities.Where(o => all || o.OwnerId == emp);
@@ -48,20 +54,25 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser user) : IDa
         var pending = await activities.CountAsync(a => a.Status == ActivityStatus.Planned, ct);
         var overdue = await activities.CountAsync(a => a.Status == ActivityStatus.Planned && a.DueDate < now, ct);
 
-        var targetThis = await targets.Where(t => t.Year == now.Year && t.Month == now.Month)
+        var targetThis = await targets.Where(t => t.Year == nowVn.Year && t.Month == nowVn.Month)
             .SumAsync(t => (decimal?)t.TargetAmount, ct) ?? 0m;
         var achievement = targetThis <= 0 ? 0m : Math.Round(revenueThis / targetThis * 100m, 1);
 
         var summary = new DashboardSummary(totalCustomers, newCustomers, openCount, pipeline, weighted,
             revenueThis, revenueLast, growth, winRate, activeContracts, pending, overdue, targetThis, achievement);
 
-        // ---- Doanh thu 12 tháng (gom ở bộ nhớ để tránh phụ thuộc hàm ngày của provider) ----
+        // ---- Doanh thu 12 tháng theo múi giờ Việt Nam (UTC+7) ----
         var closed = await wonOpps.Where(o => o.ActualCloseDate >= windowStart)
             .Select(o => new { o.ActualCloseDate, o.Amount }).ToListAsync(ct);
-        var revenueMap = closed.GroupBy(x => (x.ActualCloseDate!.Value.Year, x.ActualCloseDate!.Value.Month))
+        var revenueMap = closed
+            .GroupBy(x =>
+            {
+                var vn = BusinessTime.ToVietnamTime(x.ActualCloseDate!.Value);
+                return (vn.Year, vn.Month);
+            })
             .ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
 
-        var startKey = windowStart.Year * 100 + windowStart.Month;
+        var startKey = windowStartVn.Year * 100 + windowStartVn.Month;
         var targetRows = await targets.Where(t => t.Year * 100 + t.Month >= startKey)
             .Select(t => new { t.Year, t.Month, t.TargetAmount }).ToListAsync(ct);
         var targetMap = targetRows.GroupBy(t => (t.Year, t.Month))
@@ -69,7 +80,7 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser user) : IDa
 
         var revenueByMonth = Enumerable.Range(0, 12).Select(i =>
         {
-            var d = windowStart.AddMonths(i);
+            var d = windowStartVn.AddMonths(i);
             var key = (d.Year, d.Month);
             return new MonthlyRevenuePoint($"{d.Year:D4}-{d.Month:D2}",
                 revenueMap.GetValueOrDefault(key), targetMap.GetValueOrDefault(key));
@@ -112,13 +123,23 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser user) : IDa
                 .Select(g => new { Status = g.Key, Count = g.Count() }).ToListAsync(ct))
             .Select(x => new StatusSummary(x.Status, x.Count)).OrderBy(x => x.Status).ToList();
 
-        // ---- Lịch chăm sóc sắp tới (gồm cả việc quá hạn) ----
-        var upcoming = await activities.Where(a => a.Status == ActivityStatus.Planned)
-            .OrderBy(a => a.DueDate).Take(10)
+        // ---- Lịch chăm sóc: tách riêng Quá hạn và Sắp tới để việc quá hạn không che mất lịch sắp tới ----
+        var overdueItems = await activities
+            .Where(a => a.Status == ActivityStatus.Planned && a.DueDate < now)
+            .OrderBy(a => a.DueDate)
+            .Take(10)
             .Select(a => new UpcomingActivity(a.Id, a.Type, a.Subject, a.DueDate,
-                a.Customer != null ? a.Customer.Name : null, a.DueDate < now))
+                a.Customer != null ? a.Customer.Name : null, true))
             .ToListAsync(ct);
 
-        return new DashboardDto(summary, revenueByMonth, pipelineByStage, top, bySource, byStatus, upcoming);
+        var upcoming = await activities
+            .Where(a => a.Status == ActivityStatus.Planned && a.DueDate >= now)
+            .OrderBy(a => a.DueDate)
+            .Take(10)
+            .Select(a => new UpcomingActivity(a.Id, a.Type, a.Subject, a.DueDate,
+                a.Customer != null ? a.Customer.Name : null, false))
+            .ToListAsync(ct);
+
+        return new DashboardDto(summary, revenueByMonth, pipelineByStage, top, bySource, byStatus, upcoming, overdueItems);
     }
 }

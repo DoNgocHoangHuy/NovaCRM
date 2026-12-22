@@ -1,32 +1,44 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  Area, CartesianGrid, ComposedChart, Legend, Line,
+  CartesianGrid, Legend, Line, LineChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import { api } from '../api/client'
 import type { Dashboard as DashboardData } from '../api/types'
 import { useAuth } from '../auth/useAuth'
-import { Icon } from '../components/icons'
 import { Avatar, Badge, ErrorBox, Loading } from '../components/ui'
-import { compact, dateTime, money } from '../format'
+import { compact, dateTime, money, percent, signedPercent } from '../format'
 import { useApi } from '../hooks'
 import { activityTypeLabel, customerStatusLabel, sourceLabel, stageLabel } from '../labels'
 
-function Stat({ label, value, sub, tone }: {
-  label: string; value: string; sub?: string; tone?: 'up' | 'down'
+function Stat({ label, value, sub, tone, accent, progress, progressNote }: {
+  label: string
+  value: string
+  sub?: string
+  tone?: 'up' | 'down'
+  accent?: boolean
+  progress?: number
+  progressNote?: string
 }) {
   return (
     <div className="card stat">
       <div className="label">{label}</div>
-      <div className="value num">{value}</div>
+      <div className={`value num${accent ? ' accent' : ''}`}>{value}</div>
       {sub && <div className={`sub ${tone ?? 'muted'}`}>{sub}</div>}
+      {progress !== undefined && (
+        <div className="stat-progress">
+          <div className="progress"><div className={progress >= 100 ? 'ok' : ''} style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} /></div>
+          {progressNote && <div className="stat-progress-note">{progressNote}</div>}
+        </div>
+      )}
     </div>
   )
 }
 
 export default function Dashboard() {
   const { isManager } = useAuth()
+  const [activityTab, setActivityTab] = useState<'upcoming' | 'overdue'>('upcoming')
   const [period] = useState(() => {
     const now = new Date()
     return { month: now.getMonth() + 1, year: now.getFullYear() }
@@ -39,7 +51,6 @@ export default function Dashboard() {
 
   const s = data.summary
   const growthTone = s.revenueGrowthPercent >= 0 ? 'up' : 'down'
-  const growthPrefix = s.revenueGrowthPercent >= 0 ? '+' : '-'
 
   const sourceData = [...data.customersBySource]
     .map((x) => ({ source: x.source, label: sourceLabel[x.source], count: x.count }))
@@ -56,53 +67,41 @@ export default function Dashboard() {
 
   const totalStatusCount = data.customersByStatus.reduce((sum, x) => sum + x.count, 0)
   const total12mRevenue = data.revenueByMonth.reduce((sum, m) => sum + m.revenue, 0)
-  const clampedTarget = Math.min(100, Math.max(0, s.targetAchievementPercent))
   const firstMonth = data.revenueByMonth[0]?.month
   const lastMonth = data.revenueByMonth[data.revenueByMonth.length - 1]?.month
-  const rangeLabel = firstMonth && lastMonth ? `T${firstMonth.slice(5)}/${firstMonth.slice(2, 4)} – T${lastMonth.slice(5)}/${lastMonth.slice(2, 4)}` : `${period.year}`
+  const rangeLabel = firstMonth && lastMonth
+    ? `T${firstMonth.slice(5)}/${firstMonth.slice(2, 4)} – T${lastMonth.slice(5)}/${lastMonth.slice(2, 4)}`
+    : `${period.year}`
+
+  const activityItems = activityTab === 'upcoming'
+    ? data.upcomingActivities
+    : (data.overdueActivities ?? [])
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1>
-            Tháng {period.month} <span className="period-year">{period.year}</span>
+            Tổng quan tháng {period.month}/{period.year}
           </h1>
-          <p>Đạt {s.targetAchievementPercent}% chỉ tiêu tháng · {s.openOpportunities} cơ hội đang mở</p>
+          <p>Đạt {percent(s.targetAchievementPercent)} chỉ tiêu tháng, {s.openOpportunities} cơ hội đang mở</p>
         </div>
         <div className="actions">
-          <Link to="/reports" className="btn">
-            <Icon name="barChart" size={16} /> Xem báo cáo
-          </Link>
-          <Link to="/pipeline" className="btn primary">
-            <Icon name="trending" size={16} /> Cơ hội bán hàng
-          </Link>
+          <Link to="/reports" className="btn">Xem báo cáo</Link>
+          <Link to="/pipeline" className="btn primary">Cơ hội bán hàng</Link>
         </div>
       </div>
 
-      <div className="stats-editorial">
-        <div className="card stat stat-hero">
-          <div className="stat-hero-body">
-            <div className="label">Doanh thu tháng này</div>
-            <div className="value serif num accent">{compact(s.revenueThisMonth)}</div>
-            <div className={`sub ${growthTone}`}>
-              {growthPrefix}{Math.abs(s.revenueGrowthPercent)}% so với tháng trước
-            </div>
-          </div>
-          <div className="voucher-object" aria-hidden="true">
-            <div className="voucher-top">
-              <span className="voucher-tag">SỔ KỲ {String(period.month).padStart(2, '0')}/{String(period.year).slice(-2)}</span>
-              <span className="voucher-seal">N</span>
-            </div>
-            <div className="voucher-metric">{s.targetAchievementPercent}% chỉ tiêu</div>
-            <div className="voucher-rule"><span style={{ width: `${clampedTarget}%` }} /></div>
-            <div className="voucher-foot">
-              <span>Mục tiêu</span>
-              <span>{compact(s.targetThisMonth)}</span>
-            </div>
-          </div>
-        </div>
-
+      <div className="stats">
+        <Stat
+          label="Doanh thu tháng này"
+          value={compact(s.revenueThisMonth)}
+          sub={`${signedPercent(s.revenueGrowthPercent)} so với tháng trước`}
+          tone={growthTone}
+          accent
+          progress={s.targetAchievementPercent}
+          progressNote={`Đạt ${percent(s.targetAchievementPercent)} chỉ tiêu (${compact(s.targetThisMonth)})`}
+        />
         <Stat
           label="Khách hàng"
           value={String(s.totalCustomers)}
@@ -111,11 +110,11 @@ export default function Dashboard() {
         <Stat
           label="Pipeline đang mở"
           value={compact(s.pipelineValue)}
-          sub={`${s.openOpportunities} cơ hội · dự kiến ${compact(s.weightedPipelineValue)}`}
+          sub={`${s.openOpportunities} cơ hội, dự kiến ${compact(s.weightedPipelineValue)}`}
         />
         <Stat
           label="Tỷ lệ thắng (12 tháng)"
-          value={`${s.winRatePercent}%`}
+          value={percent(s.winRatePercent)}
           sub={`${s.activeContracts} hợp đồng hiệu lực`}
         />
       </div>
@@ -127,16 +126,10 @@ export default function Dashboard() {
               <div className="muted" style={{ fontSize: 13 }}>Doanh thu 12 tháng so với chỉ tiêu</div>
               <div className="chart-big num">{compact(total12mRevenue)}</div>
             </div>
-            <span className="code">{rangeLabel}</span>
+            <span className="muted num" style={{ fontSize: 12.5 }}>{rangeLabel}</span>
           </div>
           <ResponsiveContainer width="100%" height={300}>
-            <ComposedChart data={data.revenueByMonth} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id="spruceWash" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--chart-accent)" stopOpacity={0.18} />
-                  <stop offset="100%" stopColor="var(--chart-accent)" stopOpacity={0.01} />
-                </linearGradient>
-              </defs>
+            <LineChart data={data.revenueByMonth} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="month"
@@ -147,39 +140,39 @@ export default function Dashboard() {
               />
               <YAxis
                 tickFormatter={(v: number) => compact(v)}
-                width={64}
+                width={68}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip formatter={(v) => money(Number(v))} />
               <Legend iconType="plainline" />
-              <Area
-                type="monotone"
+              <Line
+                type="linear"
                 dataKey="revenue"
                 name="Doanh thu"
                 stroke="var(--chart-accent)"
                 strokeWidth={2}
-                fill="url(#spruceWash)"
-                activeDot={{ r: 4, fill: 'var(--chart-accent)', stroke: 'var(--card)', strokeWidth: 2 }}
+                dot={{ r: 3, fill: 'var(--chart-accent)', strokeWidth: 0 }}
+                activeDot={{ r: 5, fill: 'var(--chart-accent)', stroke: 'var(--card)', strokeWidth: 2 }}
               />
               <Line
-                type="monotone"
+                type="linear"
                 dataKey="target"
                 name="Chỉ tiêu"
                 stroke="var(--chart-target)"
                 strokeWidth={1.5}
                 strokeDasharray="4 4"
                 dot={false}
-                activeDot={{ r: 3, fill: 'var(--chart-target)' }}
+                activeDot={{ r: 4, fill: 'var(--chart-target)' }}
               />
-            </ComposedChart>
+            </LineChart>
           </ResponsiveContainer>
         </div>
 
         <div className="card card-stack">
           <div className="card-head">
             <h3>Pipeline theo giai đoạn</h3>
-            <span className="muted mono" style={{ fontSize: 12 }}>{s.openOpportunities} mở</span>
+            <span className="muted num" style={{ fontSize: 12.5 }}>{s.openOpportunities} đang mở</span>
           </div>
           {stageData.length === 0 ? (
             <p className="muted">Chưa có cơ hội nào</p>
@@ -194,8 +187,8 @@ export default function Dashboard() {
                         <span className={`status-dot stage-dot-${row.stage}`} />
                         {row.label}
                       </span>
-                      <span className="bar-item-val">
-                        {row.count} · {compact(row.amount)}
+                      <span className="bar-item-val num">
+                        {row.count} cơ hội, {compact(row.amount)}
                       </span>
                     </div>
                     <div className="bar-track">
@@ -214,11 +207,11 @@ export default function Dashboard() {
             <div className="card-foot-metrics">
               <div>
                 <div className="muted" style={{ fontSize: 12 }}>Tổng giá trị mở</div>
-                <div className="mono" style={{ fontSize: 15, fontWeight: 500, marginTop: 2 }}>{compact(s.pipelineValue)}</div>
+                <div className="num" style={{ fontSize: 15, fontWeight: 600, marginTop: 2 }}>{compact(s.pipelineValue)}</div>
               </div>
               <div className="right">
                 <div className="muted" style={{ fontSize: 12 }}>Dự kiến theo xác suất</div>
-                <div className="mono" style={{ fontSize: 15, fontWeight: 500, color: 'var(--primary)', marginTop: 2 }}>{compact(s.weightedPipelineValue)}</div>
+                <div className="num" style={{ fontSize: 15, fontWeight: 600, color: 'var(--primary)', marginTop: 2 }}>{compact(s.weightedPipelineValue)}</div>
               </div>
             </div>
             <Link to="/pipeline" className="text-link">Mở bảng Kanban →</Link>
@@ -230,7 +223,7 @@ export default function Dashboard() {
         <div className="card">
           <div className="card-head">
             <h3>Khách hàng theo nguồn</h3>
-            <span className="muted mono" style={{ fontSize: 12 }}>{s.totalCustomers} hồ sơ</span>
+            <span className="muted num" style={{ fontSize: 12.5 }}>{s.totalCustomers} hồ sơ</span>
           </div>
           {sourceData.length === 0 ? (
             <p className="muted">Chưa có dữ liệu nguồn khách hàng</p>
@@ -242,7 +235,7 @@ export default function Dashboard() {
                   <div className="bar-item" key={row.source}>
                     <div className="bar-item-head">
                       <span className="bar-item-label">{row.label}</span>
-                      <span className="bar-item-val">{row.count}</span>
+                      <span className="bar-item-val num">{row.count}</span>
                     </div>
                     <div className="bar-track">
                       <div
@@ -261,7 +254,7 @@ export default function Dashboard() {
           <div className="card">
             <div className="card-head">
               <h3>Top nhân viên tháng này</h3>
-              <Link to="/kpi" className="text-link">KPI</Link>
+              <Link to="/kpi" className="text-link">Xem KPI</Link>
             </div>
             {data.topSalespeople.length === 0 ? (
               <p className="muted">Chưa có doanh thu trong tháng</p>
@@ -270,7 +263,7 @@ export default function Dashboard() {
                 {data.topSalespeople.map((p, i) => (
                   <div className="list-row" key={p.employeeId}>
                     <span className="cell-user">
-                      <span className={`rank${i === 0 ? ' top1' : ''}`}>{String(i + 1).padStart(2, '0')}</span>
+                      <span className={`rank${i === 0 ? ' top1' : ''}`}>{i + 1}</span>
                       <Avatar name={p.name} size={28} />
                       <span>
                         <strong>{p.name}</strong>
@@ -278,7 +271,7 @@ export default function Dashboard() {
                         <span className="muted" style={{ fontSize: 12 }}>{p.wonDeals} cơ hội thắng</span>
                       </span>
                     </span>
-                    <span className="mono" style={{ fontSize: 13 }}>{compact(p.revenue)}</span>
+                    <span className="num" style={{ fontSize: 13, fontWeight: 500 }}>{compact(p.revenue)}</span>
                   </div>
                 ))}
               </div>
@@ -288,7 +281,7 @@ export default function Dashboard() {
           <div className="card">
             <div className="card-head">
               <h3>Khách hàng theo trạng thái</h3>
-              <span className="muted mono" style={{ fontSize: 12 }}>{totalStatusCount}</span>
+              <span className="muted num" style={{ fontSize: 12.5 }}>{totalStatusCount}</span>
             </div>
             {data.customersByStatus.length === 0 ? (
               <p className="muted">Chưa có khách hàng</p>
@@ -299,7 +292,7 @@ export default function Dashboard() {
                   return (
                     <div className="list-row" key={row.status}>
                       <Badge value={row.status} label={customerStatusLabel[row.status]} />
-                      <span className="nowrap mono" style={{ fontSize: 13 }}>
+                      <span className="nowrap num" style={{ fontSize: 13 }}>
                         {row.count} <span className="muted">({pct}%)</span>
                       </span>
                     </div>
@@ -312,25 +305,43 @@ export default function Dashboard() {
 
         <div className="card card-stack">
           <div className="card-head">
-            <h3>Lịch chăm sóc sắp tới</h3>
-            <span className={s.overdueActivities > 0 ? 'down mono' : 'muted mono'} style={{ fontSize: 12 }}>
+            <h3>Lịch chăm sóc</h3>
+            <span className={s.overdueActivities > 0 ? 'down num' : 'muted num'} style={{ fontSize: 12.5 }}>
               {s.overdueActivities > 0 ? `${s.overdueActivities} quá hạn` : `${s.pendingActivities} việc`}
             </span>
           </div>
-          {data.upcomingActivities.length === 0 ? (
-            <p className="muted">Không có lịch chăm sóc sắp tới</p>
+          <div className="tabs" style={{ marginBottom: 12 }}>
+            <button
+              type="button"
+              className={`tab${activityTab === 'upcoming' ? ' active' : ''}`}
+              onClick={() => setActivityTab('upcoming')}
+            >
+              Sắp tới ({Math.max(0, s.pendingActivities - s.overdueActivities)})
+            </button>
+            <button
+              type="button"
+              className={`tab${activityTab === 'overdue' ? ' active' : ''}`}
+              onClick={() => setActivityTab('overdue')}
+            >
+              Quá hạn ({s.overdueActivities})
+            </button>
+          </div>
+          {activityItems.length === 0 ? (
+            <p className="muted">
+              {activityTab === 'upcoming' ? 'Không có lịch chăm sóc sắp tới' : 'Không có công việc quá hạn'}
+            </p>
           ) : (
             <div className="list">
-              {data.upcomingActivities.slice(0, 6).map((a) => (
+              {activityItems.slice(0, 6).map((a) => (
                 <div className="list-row" key={a.id}>
                   <span>
                     <strong style={{ fontSize: 13 }}>{a.subject}</strong>
                     <br />
                     <span className="muted" style={{ fontSize: 12 }}>
-                      {activityTypeLabel[a.type]} · {a.customerName ?? '—'}
+                      {activityTypeLabel[a.type]}{a.customerName ? `, ${a.customerName}` : ''}
                     </span>
                   </span>
-                  <span className={a.isOverdue ? 'down nowrap mono' : 'muted nowrap mono'} style={{ fontSize: 12 }}>
+                  <span className={a.isOverdue ? 'down nowrap num' : 'muted nowrap num'} style={{ fontSize: 12 }}>
                     {dateTime(a.dueDate)}
                   </span>
                 </div>
@@ -347,7 +358,7 @@ export default function Dashboard() {
         <div className="card">
           <div className="card-head">
             <h3>Phân bố khách hàng theo trạng thái</h3>
-            <span className="muted mono" style={{ fontSize: 12 }}>{totalStatusCount} tổng</span>
+            <span className="muted num" style={{ fontSize: 12.5 }}>{totalStatusCount} tổng</span>
           </div>
           <div className="detail-stats" style={{ marginBottom: 0 }}>
             {data.customersByStatus.map((row) => {
@@ -356,9 +367,9 @@ export default function Dashboard() {
                 <div className="mini-stat" key={row.status}>
                   <div className="inline-actions" style={{ justifyContent: 'space-between' }}>
                     <Badge value={row.status} label={customerStatusLabel[row.status]} />
-                    <span className="muted mono" style={{ fontSize: 12 }}>{pct}%</span>
+                    <span className="muted num" style={{ fontSize: 12 }}>{pct}%</span>
                   </div>
-                  <div className="v">{row.count}</div>
+                  <div className="v num">{row.count}</div>
                 </div>
               )
             })}

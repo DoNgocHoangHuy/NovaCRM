@@ -1,3 +1,4 @@
+using NovaCRM.Application.Common;
 using NovaCRM.Application.Common.Interfaces;
 using NovaCRM.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,7 @@ public class NotificationService(IApplicationDbContext db, ICurrentUser user) : 
         var all = user.CanViewAll;
         var emp = user.EmployeeId;
         var now = DateTime.UtcNow;
-        var todayEnd = now.Date.AddDays(1);
+        var todayEnd = BusinessTime.TodayStartUtc().AddDays(1);
         var items = new List<NotificationItemDto>();
 
         // 0. Báo giá chờ Manager/Admin phê duyệt

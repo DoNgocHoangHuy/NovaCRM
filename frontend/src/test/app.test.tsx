@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { session } from '../api/client'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { SearchBox } from '../components/ui'
-import { compact, money } from '../format'
+import { compact, date, money, percent, signedPercent, toDateInput, toDateOnlyIso } from '../format'
 import { ForbiddenPage, NotFoundPage } from '../pages/StatusPages'
 
 function Boom(): never {
@@ -75,8 +75,19 @@ describe('NovaCRM Frontend Core & UX', () => {
     expect(screen.getByText(/Không tìm thấy trang/i)).toBeInTheDocument()
   })
 
-  it('formats Vietnamese currency and compact values', () => {
+  it('formats Vietnamese currency, compact values, and decimal percentages with commas', () => {
     expect(money(1_500_000)).toContain('1.500.000')
-    expect(compact(2_500_000_000)).toContain('tỷ')
+    expect(compact(15_500_000_000)).toBe('15,5 tỷ')
+    expect(compact(2_500_000_000)).toBe('2,5 tỷ')
+    expect(percent(42.5)).toBe('42,5%')
+    expect(signedPercent(-38.6)).toBe('-38,6%')
+    expect(signedPercent(12.4)).toBe('+12,4%')
+  })
+
+  it('preserves Vietnam calendar date without off-by-one shift across ISO conversions', () => {
+    const iso = toDateOnlyIso('2026-12-31')
+    expect(iso).toBe('2026-12-30T17:00:00.000Z')
+    expect(date(iso)).toBe('31/12/2026')
+    expect(toDateInput(iso)).toBe('2026-12-31')
   })
 })
