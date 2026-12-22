@@ -28,7 +28,7 @@ export function LoginShowcase() {
       <div className="login-media-stage">
         <svg
           xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 1000 580"
+          viewBox="0 0 1000 620"
           className="login-media-svg"
           fontFamily="'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif"
         >
@@ -44,11 +44,11 @@ export function LoginShowcase() {
             </filter>
           </defs>
 
-          {/* Nghiêng nhẹ -5° tại y=132 nên góc phải trên ở y ≈ 132 - 960*sin(5°) ≈ 48 > 0 (không bao giờ bị cắt!) */}
-          <g transform="translate(56 132) rotate(-5)">
+          {/* Nghiêng nhẹ -4.5° tại y=88 nên mép trên ở x=1000 là y ≈ 88 - 948*sin(4.5°) ≈ 13 > 0 (sát tiêu đề và không bị cắt) */}
+          <g transform="translate(52 88) rotate(-4.5)">
             {/* Khung cửa sổ ứng dụng */}
             <rect
-              x="0" y="0" width="1020" height="600" rx="20"
+              x="0" y="0" width="1020" height="680" rx="20"
               fill="#f8fafc"
               stroke="rgba(255,255,255,0.65)" strokeWidth="1.5"
               filter="url(#loginBoardShadow)"
@@ -163,7 +163,7 @@ export function LoginShowcase() {
           </g>
 
           {/* Thẻ Chốt thắng nổi */}
-          <g transform="translate(500 398) rotate(2.5)">
+          <g transform="translate(490 384) rotate(2.5)">
             <rect
               x="0" y="0" width="396" height="120" rx="16"
               fill="#ffffff"

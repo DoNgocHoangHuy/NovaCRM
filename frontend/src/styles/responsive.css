@@ -47,5 +47,6 @@
   .form-grid { grid-template-columns: 1fr; }
   .span2 { grid-column: auto; }
   .cmd-trigger span, .cmd-trigger kbd { display: none; }
-  .login-form-wrap { padding: 24px 20px; }
+  .login-form-wrap { padding: 24px 16px; }
+  .login-card { padding: 28px 20px; }
 }
