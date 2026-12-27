@@ -14,6 +14,7 @@ public class Employee : BaseEntity
     public string? UserId { get; set; }
     public string? AvatarUrl { get; set; }
     public bool IsActive { get; set; } = true;
+    public string SearchText { get; set; } = string.Empty;
 
     public ICollection<Customer> Customers { get; set; } = new List<Customer>();
     public ICollection<Opportunity> Opportunities { get; set; } = new List<Opportunity>();

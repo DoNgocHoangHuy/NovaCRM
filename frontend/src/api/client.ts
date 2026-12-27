@@ -9,6 +9,39 @@ const BASE = RAW_BASE !== undefined ? RAW_BASE : 'http://localhost:5273'
  * - AccessToken CHỈ giữ trong bộ nhớ RAM (không lưu localStorage).
  */
 let memSession: { accessToken: string; accessTokenExpiresAt: string; user: UserInfo } | null = null
+let lastRefreshAt = 0
+
+type AuthBroadcastMsg =
+  | { type: 'session'; auth: AuthResponse; ts: number }
+  | { type: 'logout' }
+
+const authChannel: BroadcastChannel | null =
+  typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('novacrm-auth') : null
+
+let onSessionSync: ((user: UserInfo | null) => void) | null = null
+export function setSessionSyncHandler(fn: ((user: UserInfo | null) => void) | null) {
+  onSessionSync = fn
+}
+
+if (authChannel) {
+  authChannel.onmessage = (e: MessageEvent<AuthBroadcastMsg>) => {
+    const msg = e.data
+    if (!msg) return
+    if (msg.type === 'session' && msg.auth?.accessToken) {
+      memSession = {
+        accessToken: msg.auth.accessToken,
+        accessTokenExpiresAt: msg.auth.accessTokenExpiresAt,
+        user: msg.auth.user,
+      }
+      lastRefreshAt = msg.ts || Date.now()
+      onSessionSync?.(msg.auth.user)
+    } else if (msg.type === 'logout') {
+      memSession = null
+      lastRefreshAt = 0
+      onSessionSync?.(null)
+    }
+  }
+}
 
 export class ApiError extends Error {
   status: number
@@ -30,11 +63,15 @@ export const session = {
   get() {
     return memSession
   },
-  set(s: AuthResponse) {
+  set(s: AuthResponse, broadcast = true) {
     memSession = {
       accessToken: s.accessToken,
       accessTokenExpiresAt: s.accessTokenExpiresAt,
       user: s.user,
+    }
+    lastRefreshAt = Date.now()
+    if (broadcast) {
+      try { authChannel?.postMessage({ type: 'session', auth: s, ts: lastRefreshAt } satisfies AuthBroadcastMsg) } catch { /* ignore */ }
     }
     // Dọn dẹp key localStorage cũ nếu tồn tại từ phiên bản trước
     try { localStorage.removeItem('novacrm.session') } catch { /* ignore */ }
@@ -42,8 +79,12 @@ export const session = {
   setUser(user: UserInfo) {
     if (memSession) memSession = { ...memSession, user }
   },
-  clear() {
+  clear(broadcast = false) {
     memSession = null
+    lastRefreshAt = 0
+    if (broadcast) {
+      try { authChannel?.postMessage({ type: 'logout' } satisfies AuthBroadcastMsg) } catch { /* ignore */ }
+    }
     try { localStorage.removeItem('novacrm.session') } catch { /* ignore */ }
   },
 }
@@ -85,27 +126,61 @@ function send(path: string, opt: Options, token: string | null): Promise<Respons
   })
 }
 
-async function doRefresh(): Promise<boolean> {
-  try {
-    const res = await fetch(buildUrl('/api/auth/refresh'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-      credentials: 'include',
-    })
-    if (!res.ok) return false
-    session.set((await res.json()) as AuthResponse)
-    return true
-  } catch {
-    return false
+type RefreshOutcome = 'ok' | 'unauthenticated' | 'transient'
+
+async function withCrossTabRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const nav = typeof navigator !== 'undefined' ? navigator : undefined
+  if (nav && 'locks' in nav && typeof nav.locks?.request === 'function') {
+    return nav.locks.request('novacrm-auth-refresh', fn)
   }
+  return fn()
 }
 
-// Nhiều request cùng hết hạn token chỉ gọi refresh một lần.
-let refreshing: Promise<boolean> | null = null
-export function refreshSession(): Promise<boolean> {
-  if (!refreshing) refreshing = doRefresh().finally(() => { refreshing = null })
+async function doRefresh(staleToken: string | null): Promise<RefreshOutcome> {
+  return withCrossTabRefreshLock(async () => {
+    // Nếu một tab khác vừa xoay vòng token xong trong vài giây qua (đồng bộ qua BroadcastChannel), dùng luôn token mới
+    if (memSession && memSession.accessToken !== staleToken && Date.now() - lastRefreshAt < 10_000) {
+      return 'ok'
+    }
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(buildUrl('/api/auth/refresh'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+          credentials: 'include',
+        })
+        if (res.ok) {
+          session.set((await res.json()) as AuthResponse)
+          return 'ok'
+        }
+        // 409 Conflict trong cửa sổ ân hạn đa tab → đợi cookie mới cập nhật rồi thử lại 1 lần
+        if (res.status === 409 && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 180))
+          continue
+        }
+        // Chỉ đăng xuất khi server xác nhận phiên thực sự hết hạn / bị thu hồi (401/403).
+        // Lỗi tạm thời (429 rate-limit, 5xx, mất mạng) KHÔNG đá người dùng về /login.
+        if (res.status === 401 || res.status === 403) return 'unauthenticated'
+        return 'transient'
+      } catch {
+        return 'transient'
+      }
+    }
+    return 'transient'
+  })
+}
+
+// Nhiều request cùng hết hạn token trong 1 tab chỉ gọi refresh một lần.
+let refreshing: Promise<RefreshOutcome> | null = null
+function refreshSessionDetailed(staleToken: string | null = getAccessToken()): Promise<RefreshOutcome> {
+  if (!refreshing) refreshing = doRefresh(staleToken).finally(() => { refreshing = null })
   return refreshing
+}
+
+export async function refreshSession(): Promise<boolean> {
+  return (await refreshSessionDetailed()) === 'ok'
 }
 
 async function toError(res: Response): Promise<ApiError> {
@@ -128,11 +203,14 @@ export async function api<T = void>(path: string, opt: Options = {}): Promise<T>
   let res = await send(path, opt, token)
 
   if (res.status === 401 && !opt.anonymous) {
-    if (await refreshSession()) {
+    const outcome = await refreshSessionDetailed(token)
+    if (outcome === 'ok') {
       res = await send(path, opt, getAccessToken())
-    } else {
+    } else if (outcome === 'unauthenticated') {
       session.clear()
       onUnauthorized()
+    } else {
+      throw new ApiError(503, 'Không thể làm mới phiên tạm thời (mạng chậm hoặc quá tải). Vui lòng thử lại.')
     }
   }
   if (!res.ok) throw await toError(res)
@@ -151,13 +229,17 @@ export async function uploadFile<T = void>(path: string, formData: FormData, sig
       signal,
     })
 
-  let res = await sendForm(getAccessToken())
+  const token = getAccessToken()
+  let res = await sendForm(token)
   if (res.status === 401) {
-    if (await refreshSession()) {
+    const outcome = await refreshSessionDetailed(token)
+    if (outcome === 'ok') {
       res = await sendForm(getAccessToken())
-    } else {
+    } else if (outcome === 'unauthenticated') {
       session.clear()
       onUnauthorized()
+    } else {
+      throw new ApiError(503, 'Không thể làm mới phiên tạm thời (mạng chậm hoặc quá tải). Vui lòng thử lại.')
     }
   }
   if (!res.ok) throw await toError(res)
@@ -167,13 +249,17 @@ export async function uploadFile<T = void>(path: string, formData: FormData, sig
 
 /** Tải file nhị phân (CSV/PDF/Attachment) kèm xác thực JWT và tự làm mới token nếu 401. */
 export async function downloadFile(path: string, fallbackName: string, query?: Query): Promise<void> {
-  let res = await send(path, { method: 'GET', query }, getAccessToken())
+  const token = getAccessToken()
+  let res = await send(path, { method: 'GET', query }, token)
   if (res.status === 401) {
-    if (await refreshSession()) {
+    const outcome = await refreshSessionDetailed(token)
+    if (outcome === 'ok') {
       res = await send(path, { method: 'GET', query }, getAccessToken())
-    } else {
+    } else if (outcome === 'unauthenticated') {
       session.clear()
       onUnauthorized()
+    } else {
+      throw new ApiError(503, 'Không thể làm mới phiên tạm thời (mạng chậm hoặc quá tải). Vui lòng thử lại.')
     }
   }
   if (!res.ok) throw await toError(res)

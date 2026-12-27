@@ -7,6 +7,8 @@ public class CrmSettings
     public decimal QuoteApprovalDiscountThreshold { get; set; } = 15m;
     /// <summary>Ngưỡng tổng giá trị báo giá đạt trở lên sẽ yêu cầu Manager/Admin phê duyệt.</summary>
     public decimal QuoteApprovalAmountThreshold { get; set; } = 500_000_000m;
+    /// <summary>Số ngày cơ hội mở không có hoạt động/ghi chú sẽ phát cảnh báo ngủ đông.</summary>
+    public int StaleOpportunityDays { get; set; } = 14;
 }
 
 public class BulkIdsRequest

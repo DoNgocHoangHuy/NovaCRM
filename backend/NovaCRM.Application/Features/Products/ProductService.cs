@@ -1,5 +1,6 @@
 using NovaCRM.Application.Common;
 using NovaCRM.Application.Common.Interfaces;
+using NovaCRM.Domain.Common;
 using NovaCRM.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,8 +13,8 @@ public class ProductService(IApplicationDbContext db) : IProductService
         var q = db.Products.AsQueryable();
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            var s = query.Search.Trim();
-            q = q.Where(p => p.Name.Contains(s) || p.Code.Contains(s));
+            var norm = VietnameseText.Normalize(query.Search);
+            q = q.Where(p => p.SearchText.Contains(norm));
         }
         if (query.IsActive is { } active) q = q.Where(p => p.IsActive == active);
 

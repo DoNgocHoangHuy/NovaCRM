@@ -5,7 +5,7 @@ NovaCRM.Domain          Entities, Enums, State Machines (Quote/Contract/Opportun
 NovaCRM.Application     DTOs, Services (Use Cases), BusinessTime (UTC+7), Interfaces
 NovaCRM.Infrastructure  EF Core SQL Server, Identity, JWT, Audit Diff, SMTP, LocalFileStorage, Worker, Seeder
 NovaCRM.API             Controllers, SignalR Hub (/hubs/crm), GlobalExceptionHandler, RateLimit, Scalar /docs
-NovaCRM.Tests           xUnit Domain Unit Tests & API Integration Tests (71 tests)
+NovaCRM.Tests           xUnit Domain Unit Tests & API Integration Tests (81 tests)
 ```
 
 ## Chạy nhanh (Development)
@@ -54,8 +54,9 @@ dotnet ef migrations add <MigrationName> -p NovaCRM.Infrastructure -s NovaCRM.AP
 | **Sales** | Chỉ xem và thao tác khách hàng, cơ hội, báo giá, hợp đồng, lịch chăm sóc, ghi chú & tệp do mình phụ trách |
 
 - **Múi giờ nghiệp vụ (`BusinessTime`)**: mọi phép tính doanh thu tháng/năm, hạn thanh toán, hạn hợp đồng và báo giá chuẩn hoá theo giờ Việt Nam (`UTC+7`).
-- **Bảo mật phiên**: JWT lưu trên RAM client, Refresh Token lưu trong HttpOnly Cookie có xoay vòng & Reuse Detection (chỉ thu hồi toàn phiên khi token đã thu hồi bị tái sử dụng); kiểm tra `SecurityStamp` + `IsActive` mỗi request và phát SignalR `SessionRevoked` khi khoá/đổi quyền.
-- **State Machines & Toàn vẹn dữ liệu**: Báo giá khoá sửa khi `PendingApproval`, hỗ trợ `Clone`, duyệt/từ chối kiểm tra `RowVersion`; Hợp đồng dùng Filtered Unique Index trên `QuoteId` và chặn sửa/thu tiền khi đã kết thúc; xoá mềm cascade + khôi phục an toàn + Purge kiểm tra khoá ngoại trả `409 Conflict`.
+- **Bảo mật phiên & 2FA**: JWT lưu trên RAM client, Refresh Token lưu trong HttpOnly Cookie có xoay vòng, khoảng ân hạn đa tab 20s (`ReplacedByTokenHash`) và Reuse Detection; tách riêng rate-limit `auth` (10 req/phút) và `refresh` (60 req/phút); chống user enumeration + ghi AuditLog `LoginFailed`; email quên mật khẩu gửi qua hàng đợi nền `EmailQueueWorker`; hỗ trợ **2FA (TOTP)** tuỳ chọn cho Admin & Manager; chặn secret mẫu `ChangeMe` ở Production.
+- **Tìm kiếm không dấu, Excel & PDF**: Chuẩn hoá `SearchText` tiếng Việt không dấu (gồm `đ` → `d`) đồng nhất trên SQL Server và SQLite; đọc/tạo mẫu `.xlsx` thuần OOXML (chống XXE/Zip Bomb); xuất PDF báo giá chính thức bằng **QuestPDF** (`GET /api/quotes/{id}/pdf`) và tự động đính kèm khi gửi email.
+- **State Machines & Toàn vẹn dữ liệu**: Báo giá tính chiết khấu thực tế so với giá niêm yết (`UnitPrice` vs danh mục) chống né duyệt, khoá sửa khi `PendingApproval`, hỗ trợ `Clone`, duyệt/từ chối kiểm tra `RowVersion`; `CodeGenerator` 8 ký tự hex chống trùng mã lô import; Hợp đồng dùng Filtered Unique Index trên `QuoteId`; cảnh báo cơ hội lâu không chăm sóc (`Crm:StaleOpportunityDays`, mặc định 14 ngày).
 - **Tác vụ nền (`CrmMaintenanceWorker`)**: tự hết hạn báo giá, đánh dấu đợt thanh toán quá hạn, dọn RefreshToken cũ (> 30 ngày) và gửi email nhắc việc buổi sáng có chống gửi trùng qua `AuditLog`.
 
 ## Kiểm thử

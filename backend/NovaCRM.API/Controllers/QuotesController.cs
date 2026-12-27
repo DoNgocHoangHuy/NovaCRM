@@ -57,7 +57,15 @@ public class QuotesController(IQuoteService service) : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = result.Id }, result);
     }
 
-    /// <summary>Gửi trực tiếp báo giá qua email cho khách hàng.</summary>
+    /// <summary>Xuất file PDF báo giá chính thức từ máy chủ.</summary>
+    [HttpGet("{id:guid}/pdf")]
+    public async Task<IActionResult> ExportPdf(Guid id, CancellationToken ct)
+    {
+        var (pdfBytes, fileName) = await service.ExportPdfAsync(id, ct);
+        return File(pdfBytes, "application/pdf", fileName);
+    }
+
+    /// <summary>Gửi trực tiếp báo giá qua email cho khách hàng (tự động đính kèm file PDF).</summary>
     [HttpPost("{id:guid}/send-email")]
     public async Task<IActionResult> SendEmail(Guid id, SendQuoteEmailRequest request, CancellationToken ct)
     {

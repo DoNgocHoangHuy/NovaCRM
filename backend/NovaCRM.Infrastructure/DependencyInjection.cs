@@ -45,6 +45,10 @@ public static class DependencyInjection
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IIdentityUserService, IdentityUserService>();
         services.AddScoped<IEmailSender, SmtpEmailSender>();
+        services.AddSingleton<BackgroundEmailQueue>();
+        services.AddSingleton<IBackgroundEmailQueue>(sp => sp.GetRequiredService<BackgroundEmailQueue>());
+        services.AddHostedService<EmailQueueWorker>();
+        services.AddSingleton<IQuotePdfGenerator, QuestPdfQuoteGenerator>();
         services.AddSingleton<IFileStorage, LocalFileStorage>();
         services.AddScoped<DatabaseSeeder>();
         services.AddHostedService<CrmMaintenanceWorker>();

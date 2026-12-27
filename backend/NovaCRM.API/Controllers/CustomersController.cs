@@ -31,6 +31,28 @@ public class CustomersController(ICustomerService service) : ControllerBase
     public async Task<ActionResult<ImportCustomersResult>> Import(ImportCustomersRequest request, CancellationToken ct) =>
         Ok(await service.ImportAsync(request, ct));
 
+    /// <summary>Phân tích file Excel (.xlsx) để xem trước và nhập khách hàng hàng loạt.</summary>
+    [HttpPost("parse-excel")]
+    [RequestSizeLimit(5 * 1024 * 1024)]
+    public ActionResult<List<CustomerRequest>> ParseExcel(IFormFile file)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new ProblemDetails { Status = 400, Title = "Thiếu tệp tải lên", Detail = "Vui lòng chọn file Excel (.xlsx)." });
+        if (!file.FileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new ProblemDetails { Status = 400, Title = "Định dạng không hỗ trợ", Detail = "Chỉ hỗ trợ file Excel định dạng .xlsx." });
+
+        using var stream = file.OpenReadStream();
+        return Ok(CustomerExcelHelper.ParseXlsx(stream));
+    }
+
+    /// <summary>Tải file Excel mẫu (.xlsx) đúng chuẩn UTF-8 để nhập khách hàng không lỗi font.</summary>
+    [HttpGet("import-template.xlsx")]
+    public IActionResult DownloadExcelTemplate() =>
+        File(
+            CustomerExcelHelper.BuildSampleXlsx(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "mau-import-khach-hang.xlsx");
+
     [HttpPost("bulk-delete")]
     [Authorize(Roles = Roles.Managers)]
     public async Task<ActionResult<BulkActionResult>> BulkDelete(BulkIdsRequest request, CancellationToken ct) =>

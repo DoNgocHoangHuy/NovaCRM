@@ -28,15 +28,23 @@ public class SmtpEmailSender(
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(_cfg.Host) || env.IsDevelopment();
 
-    public async Task SendAsync(string toEmail, string subject, string htmlBody, CancellationToken ct = default)
+    public async Task SendAsync(
+        string toEmail,
+        string subject,
+        string htmlBody,
+        CancellationToken ct = default,
+        IReadOnlyList<EmailAttachment>? attachments = null)
     {
         if (string.IsNullOrWhiteSpace(_cfg.Host))
         {
             if (env.IsDevelopment())
             {
                 // Ở môi trường Dev, developer đọc liên kết/nội dung từ server console log (không trả ra HTTP response).
-                logger.LogInformation("[Email-DevFallback] To: {To} | Subject: {Subject} | Body: {Body}",
-                    toEmail, subject, htmlBody);
+                var attachInfo = attachments is { Count: > 0 }
+                    ? $" | Attachments: {string.Join(", ", attachments.Select(a => $"{a.FileName} ({a.Content.Length} B)"))}"
+                    : string.Empty;
+                logger.LogInformation("[Email-DevFallback] To: {To} | Subject: {Subject}{Attachments} | Body: {Body}",
+                    toEmail, subject, attachInfo, htmlBody);
             }
             else
             {
@@ -55,15 +63,33 @@ public class SmtpEmailSender(
         };
         msg.To.Add(toEmail);
 
-        using var client = new SmtpClient(_cfg.Host, _cfg.Port)
+        var streams = new List<MemoryStream>();
+        try
         {
-            EnableSsl = _cfg.EnableSsl,
-            Timeout = 15_000
-        };
-        if (!string.IsNullOrWhiteSpace(_cfg.Username))
-            client.Credentials = new NetworkCredential(_cfg.Username, _cfg.Password);
+            if (attachments is { Count: > 0 })
+            {
+                foreach (var att in attachments)
+                {
+                    var ms = new MemoryStream(att.Content, writable: false);
+                    streams.Add(ms);
+                    msg.Attachments.Add(new System.Net.Mail.Attachment(ms, att.FileName, att.ContentType));
+                }
+            }
 
-        await client.SendMailAsync(msg, ct);
-        logger.LogInformation("Đã gửi email tới {To} với tiêu đề '{Subject}'", toEmail, subject);
+            using var client = new SmtpClient(_cfg.Host, _cfg.Port)
+            {
+                EnableSsl = _cfg.EnableSsl,
+                Timeout = 15_000
+            };
+            if (!string.IsNullOrWhiteSpace(_cfg.Username))
+                client.Credentials = new NetworkCredential(_cfg.Username, _cfg.Password);
+
+            await client.SendMailAsync(msg, ct);
+            logger.LogInformation("Đã gửi email tới {To} với tiêu đề '{Subject}'", toEmail, subject);
+        }
+        finally
+        {
+            foreach (var ms in streams) ms.Dispose();
+        }
     }
 }

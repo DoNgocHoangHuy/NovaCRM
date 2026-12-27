@@ -13,6 +13,7 @@ public class Activity : BaseEntity
     public ActivityStatus Status { get; set; } = ActivityStatus.Planned;
     public Priority Priority { get; set; } = Priority.Normal;
     public DateTime? CompletedAt { get; set; }
+    public string SearchText { get; set; } = string.Empty;
 
     public Guid? CustomerId { get; set; }
     public Customer? Customer { get; set; }

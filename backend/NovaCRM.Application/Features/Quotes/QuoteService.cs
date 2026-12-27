@@ -14,7 +14,8 @@ public class QuoteService(
     ICurrentUser user,
     CrmSettings settings,
     IEmailSender emailSender,
-    IRealtimeNotifier? realtime = null) : IQuoteService
+    IRealtimeNotifier? realtime = null,
+    IQuotePdfGenerator? pdfGenerator = null) : IQuoteService
 {
     private IQueryable<Quote> Visible()
     {
@@ -29,7 +30,8 @@ public class QuoteService(
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
             var s = query.Search.Trim();
-            q = q.Where(x => x.Code.Contains(s) || x.Customer.Name.Contains(s));
+            var norm = VietnameseText.Normalize(s);
+            q = q.Where(x => x.Code.Contains(s) || x.Customer.SearchText.Contains(norm));
         }
         if (query.Status is { } status) q = q.Where(x => x.Status == status);
         if (query.CustomerId is { } cid) q = q.Where(x => x.CustomerId == cid);
@@ -66,12 +68,12 @@ public class QuoteService(
     public async Task<QuoteDetail> CreateAsync(QuoteRequest request, CancellationToken ct = default)
     {
         await ValidateLinksAsync(request, ct);
-        var items = await BuildItemsAsync(request.Items, ct);
+        var (items, catalogPrices) = await BuildItemsAsync(request.Items, ct);
 
         var quote = new Quote { Code = CodeGenerator.New("BG"), Status = QuoteStatus.Draft };
         ApplyHeader(quote, request, isCreate: true);
         quote.Items = items;
-        quote.ApplyTotals(items, settings.QuoteApprovalDiscountThreshold, settings.QuoteApprovalAmountThreshold);
+        quote.ApplyTotals(items, settings.QuoteApprovalDiscountThreshold, settings.QuoteApprovalAmountThreshold, catalogPrices);
 
         db.Quotes.Add(quote);
         await db.SaveChangesAsync(ct);
@@ -88,7 +90,7 @@ public class QuoteService(
 
         db.SetOriginalRowVersion(quote, request.RowVersion);
         await ValidateLinksAsync(request, ct);
-        var newItems = await BuildItemsAsync(request.Items, ct);
+        var (newItems, catalogPrices) = await BuildItemsAsync(request.Items, ct);
 
         var oldItems = await db.QuoteItems.Where(i => i.QuoteId == id).ToListAsync(ct);
         var oldItemsSummary = string.Join("; ", oldItems.OrderBy(i => i.CreatedAt)
@@ -101,7 +103,7 @@ public class QuoteService(
         db.QuoteItems.AddRange(newItems);
 
         ApplyHeader(quote, request, isCreate: false);
-        quote.ApplyTotals(newItems, settings.QuoteApprovalDiscountThreshold, settings.QuoteApprovalAmountThreshold);
+        quote.ApplyTotals(newItems, settings.QuoteApprovalDiscountThreshold, settings.QuoteApprovalAmountThreshold, catalogPrices);
 
         // Chỉnh sửa lại báo giá → đưa về chưa duyệt để duyệt lại nếu vượt ngưỡng
         if (quote.RequiresApproval && quote.ApprovalStatus == QuoteApprovalStatus.Approved)
@@ -217,6 +219,12 @@ public class QuoteService(
             DiscountPercent = i.DiscountPercent
         }).ToList();
 
+        var productIds = items.Where(i => i.ProductId.HasValue).Select(i => i.ProductId!.Value).Distinct().ToList();
+        var catalogPrices = productIds.Count == 0
+            ? new Dictionary<Guid, decimal>()
+            : await db.Products.Where(p => productIds.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, p => p.UnitPrice, ct);
+
         var clone = new Quote
         {
             Code = CodeGenerator.New("BG"),
@@ -229,11 +237,19 @@ public class QuoteService(
             Notes = source.Notes,
             Items = items
         };
-        clone.ApplyTotals(items, settings.QuoteApprovalDiscountThreshold, settings.QuoteApprovalAmountThreshold);
+        clone.ApplyTotals(items, settings.QuoteApprovalDiscountThreshold, settings.QuoteApprovalAmountThreshold, catalogPrices);
 
         db.Quotes.Add(clone);
         await db.SaveChangesAsync(ct);
         return await GetByIdAsync(clone.Id, ct);
+    }
+
+    public async Task<(byte[] PdfBytes, string FileName)> ExportPdfAsync(Guid id, CancellationToken ct = default)
+    {
+        if (pdfGenerator is null)
+            throw new DomainException("Dịch vụ xuất PDF báo giá chưa được kích hoạt.");
+        var detail = await GetByIdAsync(id, ct);
+        return (pdfGenerator.Generate(detail), $"BaoGia-{detail.Code}.pdf");
     }
 
     public async Task SendToCustomerEmailAsync(Guid id, SendQuoteEmailRequest request, CancellationToken ct = default)
@@ -302,10 +318,18 @@ public class QuoteService(
                 VAT ({BusinessTime.FormatPercent(quote.TaxPercent)}): <strong>{BusinessTime.FormatMoney(quote.TaxAmount)}</strong><br/>
                 <span style="font-size:18px;color:#0f766e">Tổng cộng: <strong>{BusinessTime.FormatMoney(quote.Total)}</strong></span>
               </p>
+              {(pdfGenerator is not null ? "<p style=\"font-size:13px;color:#475569\">Đính kèm email là bản PDF chính thức của bảng báo giá này.</p>" : "")}
             </div>
             """;
 
-        await emailSender.SendAsync(toEmail, $"[NovaCRM] Báo giá {quote.Code} gửi {quote.Customer.Name}", html, ct);
+        IReadOnlyList<EmailAttachment>? attachments = null;
+        if (pdfGenerator is not null)
+        {
+            var pdfBytes = pdfGenerator.Generate(ToDetail(quote));
+            attachments = [new EmailAttachment($"BaoGia-{quote.Code}.pdf", pdfBytes, "application/pdf")];
+        }
+
+        await emailSender.SendAsync(toEmail, $"[NovaCRM] Báo giá {quote.Code} gửi {quote.Customer.Name}", html, ct, attachments);
 
         if (quote.Status == QuoteStatus.Draft)
             quote.TransitionTo(QuoteStatus.Sent, user.CanViewAll, user.UserId, user.FullName, settings.QuoteApprovalDiscountThreshold);
@@ -377,10 +401,11 @@ public class QuoteService(
             throw new DomainException("Cơ hội bán hàng không tồn tại hoặc không thuộc khách hàng đã chọn.");
     }
 
-    private async Task<List<QuoteItem>> BuildItemsAsync(List<QuoteItemRequest> requests, CancellationToken ct)
+    private async Task<(List<QuoteItem> Items, Dictionary<Guid, decimal> CatalogPrices)> BuildItemsAsync(List<QuoteItemRequest> requests, CancellationToken ct)
     {
         var productIds = requests.Where(i => i.ProductId.HasValue).Select(i => i.ProductId!.Value).Distinct().ToList();
         var products = await db.Products.Where(p => productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+        var catalogPrices = products.ToDictionary(kv => kv.Key, kv => kv.Value.UnitPrice);
 
         var items = new List<QuoteItem>();
         foreach (var r in requests)
@@ -410,7 +435,7 @@ public class QuoteService(
                 DiscountPercent = r.DiscountPercent
             });
         }
-        return items;
+        return (items, catalogPrices);
     }
 
     private static void ApplyHeader(Quote q, QuoteRequest r, bool isCreate)

@@ -22,6 +22,7 @@ public class Opportunity : BaseEntity
     public DateTime? ExpectedCloseDate { get; set; }
     public DateTime? ActualCloseDate { get; set; }
     public string? LostReason { get; set; }
+    public string SearchText { get; set; } = string.Empty;
 
     public static int DefaultProbability(OpportunityStage stage) => stage switch
     {

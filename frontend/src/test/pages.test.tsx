@@ -20,7 +20,8 @@ function mockAuth(role: 'Admin' | 'Manager' | 'Sales' = 'Manager'): AuthState {
     initializing: false,
     isAdmin: role === 'Admin',
     isManager: role === 'Admin' || role === 'Manager',
-    login: vi.fn(),
+    login: vi.fn().mockResolvedValue({ requiresTwoFactor: false }),
+    verifyTwoFactor: vi.fn(),
     logout: vi.fn(),
     applySession: vi.fn(),
     refreshProfile: vi.fn(),
@@ -264,5 +265,37 @@ describe('NovaCRM Page Integration Tests', () => {
     })
     expect(screen.getByText('Nháp')).toBeInTheDocument()
     expect(screen.queryByText('Prospecting')).not.toBeInTheDocument()
+  })
+
+  it('Login transitions to 2FA OTP step when backend returns requiresTwoFactor', async () => {
+    const verifyTwoFactor = vi.fn().mockResolvedValue(undefined)
+    const auth: AuthState = {
+      ...mockAuth('Manager'),
+      user: null,
+      login: vi.fn().mockResolvedValue({ requiresTwoFactor: true, challengeToken: 'challenge-jwt' }),
+      verifyTwoFactor,
+    }
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <AuthContext.Provider value={auth}>
+          <ToastProvider>
+            <ConfirmProvider><Login /></ConfirmProvider>
+          </ToastProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>,
+    )
+
+    fireEvent.change(screen.getByPlaceholderText('name@novacrm.local'), { target: { value: 'manager@novacrm.local' } })
+    fireEvent.change(screen.getByPlaceholderText('Nhập mật khẩu'), { target: { value: 'Demo@12345' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Xác thực 2 lớp \(2FA\)/i)).toBeInTheDocument()
+    })
+    fireEvent.change(screen.getByPlaceholderText('000000'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đăng nhập' }))
+    await waitFor(() => {
+      expect(verifyTwoFactor).toHaveBeenCalledWith('challenge-jwt', '123456')
+    })
   })
 })

@@ -32,8 +32,8 @@ public class OpportunityService(
 
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            var s = query.Search.Trim();
-            q = q.Where(o => o.Title.Contains(s) || o.Code.Contains(s) || o.Customer.Name.Contains(s));
+            var norm = VietnameseText.Normalize(query.Search);
+            q = q.Where(o => o.SearchText.Contains(norm) || o.Customer.SearchText.Contains(norm));
         }
         if (query.Stage is { } stage) q = q.Where(o => o.Stage == stage);
         if (query.CustomerId is { } cid) q = q.Where(o => o.CustomerId == cid);

@@ -30,8 +30,8 @@ public class ActivityService(IApplicationDbContext db, ICurrentUser user) : IAct
 
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            var s = query.Search.Trim();
-            q = q.Where(a => a.Subject.Contains(s) || (a.Customer != null && a.Customer.Name.Contains(s)));
+            var norm = VietnameseText.Normalize(query.Search);
+            q = q.Where(a => a.SearchText.Contains(norm) || (a.Customer != null && a.Customer.SearchText.Contains(norm)));
         }
         if (query.Type is { } type) q = q.Where(a => a.Type == type);
         if (query.Status is { } status) q = q.Where(a => a.Status == status);

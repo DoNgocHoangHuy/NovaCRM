@@ -195,6 +195,11 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<string>("SearchText")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("nvarchar(600)");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
@@ -218,6 +223,8 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                     b.HasIndex("DueDate");
 
                     b.HasIndex("OpportunityId");
+
+                    b.HasIndex("SearchText");
 
                     b.ToTable("Activities");
                 });
@@ -446,6 +453,11 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<string>("SearchText")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("nvarchar(600)");
+
                     b.Property<DateTime?>("SignedDate")
                         .HasColumnType("datetime2");
 
@@ -480,6 +492,8 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                     b.HasIndex("QuoteId")
                         .IsUnique()
                         .HasFilter("[QuoteId] IS NOT NULL AND [IsDeleted] = 0");
+
+                    b.HasIndex("SearchText");
 
                     b.HasIndex("Status");
 
@@ -606,6 +620,11 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<string>("SearchText")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("nvarchar(600)");
+
                     b.Property<int>("Source")
                         .HasColumnType("int");
 
@@ -639,6 +658,8 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                     b.HasIndex("Name");
 
                     b.HasIndex("OwnerId");
+
+                    b.HasIndex("SearchText");
 
                     b.HasIndex("TaxCode")
                         .IsUnique()
@@ -699,6 +720,11 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<string>("SearchText")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("nvarchar(600)");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime2");
 
@@ -711,6 +737,8 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                     b.HasIndex("Code")
                         .IsUnique()
                         .HasFilter("[IsDeleted] = 0");
+
+                    b.HasIndex("SearchText");
 
                     b.HasIndex("UserId");
 
@@ -827,6 +855,11 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<string>("SearchText")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("nvarchar(600)");
+
                     b.Property<int>("Stage")
                         .HasColumnType("int");
 
@@ -849,6 +882,8 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                     b.HasIndex("CustomerId");
 
                     b.HasIndex("OwnerId");
+
+                    b.HasIndex("SearchText");
 
                     b.HasIndex("Stage");
 
@@ -890,6 +925,11 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<string>("SearchText")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("nvarchar(600)");
+
                     b.Property<string>("Unit")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -907,6 +947,8 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
                     b.HasIndex("Code")
                         .IsUnique()
                         .HasFilter("[IsDeleted] = 0");
+
+                    b.HasIndex("SearchText");
 
                     b.ToTable("Products");
                 });
@@ -1196,6 +1238,10 @@ namespace NovaCRM.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("ReplacedByTokenHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<DateTime?>("RevokedAt")
                         .HasColumnType("datetime2");

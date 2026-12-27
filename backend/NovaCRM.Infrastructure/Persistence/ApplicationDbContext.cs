@@ -19,7 +19,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         nameof(BaseEntity.CreatedAt),
         nameof(BaseEntity.UpdatedAt),
         nameof(BaseEntity.RowVersion),
-        nameof(BaseEntity.IsDeleted)
+        nameof(BaseEntity.IsDeleted),
+        nameof(Customer.SearchText)
     ];
 
     private static readonly JsonSerializerOptions AuditJsonOptions = new()
@@ -89,6 +90,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         {
             e.Property(x => x.UserId).HasMaxLength(450).IsRequired();
             e.Property(x => x.TokenHash).HasMaxLength(128).IsRequired();
+            e.Property(x => x.ReplacedByTokenHash).HasMaxLength(128);
             e.HasIndex(x => x.TokenHash).IsUnique();
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -103,6 +105,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(x => x.Position).HasMaxLength(100);
             e.Property(x => x.UserId).HasMaxLength(450);
             e.Property(x => x.AvatarUrl).HasMaxLength(500);
+            e.Property(x => x.SearchText).HasMaxLength(600).IsRequired();
+            e.HasIndex(x => x.SearchText);
             UniqueCode(e);
             e.HasIndex(x => x.UserId);
         });
@@ -119,6 +123,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(x => x.City).HasMaxLength(100);
             e.Property(x => x.Industry).HasMaxLength(100);
             e.Property(x => x.Notes).HasMaxLength(2000);
+            e.Property(x => x.SearchText).HasMaxLength(600).IsRequired();
+            e.HasIndex(x => x.SearchText);
             UniqueCode(e);
             e.HasIndex(x => x.Name);
             e.HasIndex(x => x.Email).IsUnique().HasFilter("[Email] IS NOT NULL AND [IsDeleted] = 0");
@@ -143,6 +149,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(x => x.Description).HasMaxLength(2000);
             e.Property(x => x.Unit).HasMaxLength(30).IsRequired();
             e.Property(x => x.UnitPrice).HasPrecision(18, 2);
+            e.Property(x => x.SearchText).HasMaxLength(600).IsRequired();
+            e.HasIndex(x => x.SearchText);
             UniqueCode(e);
         });
 
@@ -153,6 +161,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(x => x.Description).HasMaxLength(2000);
             e.Property(x => x.LostReason).HasMaxLength(500);
             e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.SearchText).HasMaxLength(600).IsRequired();
+            e.HasIndex(x => x.SearchText);
             UniqueCode(e);
             e.HasIndex(x => x.Stage);
             e.HasIndex(x => x.ActualCloseDate);
@@ -195,6 +205,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(x => x.Value).HasPrecision(18, 2);
             e.Property(x => x.PaymentTerms).HasMaxLength(1000);
             e.Property(x => x.Notes).HasMaxLength(2000);
+            e.Property(x => x.SearchText).HasMaxLength(600).IsRequired();
+            e.HasIndex(x => x.SearchText);
             UniqueCode(e);
             e.HasIndex(x => x.Status);
             e.HasIndex(x => x.QuoteId).IsUnique().HasFilter("[QuoteId] IS NOT NULL AND [IsDeleted] = 0");
@@ -220,6 +232,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         {
             e.Property(x => x.Subject).HasMaxLength(250).IsRequired();
             e.Property(x => x.Description).HasMaxLength(2000);
+            e.Property(x => x.SearchText).HasMaxLength(600).IsRequired();
+            e.HasIndex(x => x.SearchText);
             e.HasIndex(x => x.DueDate);
             e.HasIndex(x => x.AssignedToId);
             e.HasOne(x => x.Customer).WithMany(x => x.Activities).HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
@@ -326,6 +340,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             switch (entry.State)
             {
                 case EntityState.Added:
+                    RefreshSearchText(entry.Entity);
                     if (entry.Entity.CreatedAt == default) entry.Entity.CreatedAt = now;
                     if (!isSqlServer && entry.Entity.RowVersion.Length == 0)
                         entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
@@ -335,6 +350,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                     break;
 
                 case EntityState.Modified:
+                    RefreshSearchText(entry.Entity);
                     entry.Entity.UpdatedAt = now;
                     if (!isSqlServer)
                         entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
@@ -401,6 +417,31 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
         if (pendingLogs.Count > 0)
             AuditLogs.AddRange(pendingLogs);
+    }
+
+    public static void RefreshSearchText(BaseEntity entity)
+    {
+        switch (entity)
+        {
+            case Customer c:
+                c.SearchText = VietnameseText.BuildSearchText(600, c.Code, c.Name, c.Email, c.Phone, c.TaxCode, c.City, c.Industry);
+                break;
+            case Product p:
+                p.SearchText = VietnameseText.BuildSearchText(600, p.Code, p.Name, p.Description, p.Unit);
+                break;
+            case Employee e:
+                e.SearchText = VietnameseText.BuildSearchText(600, e.Code, e.FullName, e.Email, e.Phone, e.Department, e.Position);
+                break;
+            case Opportunity o:
+                o.SearchText = VietnameseText.BuildSearchText(600, o.Code, o.Title);
+                break;
+            case Contract c:
+                c.SearchText = VietnameseText.BuildSearchText(600, c.Code, c.Title);
+                break;
+            case Activity a:
+                a.SearchText = VietnameseText.BuildSearchText(600, a.Subject, a.Description);
+                break;
+        }
     }
 
     private static string? SerializeCurrent(EntityEntry<BaseEntity> entry)

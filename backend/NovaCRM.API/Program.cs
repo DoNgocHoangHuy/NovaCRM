@@ -81,12 +81,29 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
     }
 });
 
-// ---------- JWT ----------
+// ---------- JWT & Production Secret Guard ----------
 var jwt = builder.Configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>() ?? new JwtSettings();
 if (string.IsNullOrWhiteSpace(jwt.Secret) || jwt.Secret.Length < 32)
     throw new InvalidOperationException(
         "Jwt:Secret chưa được cấu hình hoặc quá ngắn (cần >= 32 ký tự). " +
         "Dev: dotnet user-secrets set \"Jwt:Secret\" \"<chuỗi ngẫu nhiên dài>\"; Production: biến môi trường Jwt__Secret.");
+
+if (builder.Environment.IsProduction())
+{
+    static bool HasPlaceholder(string? v) =>
+        !string.IsNullOrWhiteSpace(v) &&
+        (v.Contains("ChangeMe", StringComparison.OrdinalIgnoreCase) ||
+         v.Contains("DEV_ONLY", StringComparison.OrdinalIgnoreCase));
+
+    if (HasPlaceholder(jwt.Secret))
+        throw new InvalidOperationException("Không được sử dụng giá trị mẫu (ChangeMe/DEV_ONLY) cho Jwt:Secret ở môi trường Production.");
+
+    if (HasPlaceholder(builder.Configuration["Seed:AdminPassword"]))
+        throw new InvalidOperationException("Không được sử dụng mật khẩu mẫu (ChangeMe) cho Seed:AdminPassword ở môi trường Production.");
+
+    if (HasPlaceholder(builder.Configuration.GetConnectionString("DefaultConnection")))
+        throw new InvalidOperationException("Không được sử dụng mật khẩu mẫu (ChangeMe) trong ConnectionStrings:DefaultConnection ở môi trường Production.");
+}
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -120,6 +137,12 @@ builder.Services
             // Vô hiệu hoá ngay lập tức JWT cũ khi tài khoản bị khoá, đổi vai trò hoặc đặt lại mật khẩu
             OnTokenValidated = async context =>
             {
+                if (string.Equals(context.Principal?.FindFirst("purpose")?.Value, "2fa", StringComparison.Ordinal))
+                {
+                    context.Fail("Token xác thực 2FA tạm thời không thể dùng để truy cập API.");
+                    return;
+                }
+
                 var userId = context.Principal?.FindFirst("sub")?.Value;
                 var tokenStamp = context.Principal?.FindFirst("sstamp")?.Value;
                 if (string.IsNullOrEmpty(userId))
@@ -174,6 +197,21 @@ builder.Services.AddRateLimiter(o =>
         var limit = ctx.RequestServices.GetRequiredService<IConfiguration>().GetValue("RateLimit:AuthPermitPerMinute", 10);
         return RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: $"auth:{GetClientIp(ctx)}",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = limit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+
+    // Tách giới hạn riêng cho /api/auth/refresh để văn phòng chung IP F5 nhiều lần không bị văng đăng nhập
+    o.AddPolicy("refresh", ctx =>
+    {
+        var limit = ctx.RequestServices.GetRequiredService<IConfiguration>().GetValue("RateLimit:RefreshPermitPerMinute", 60);
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: $"refresh:{GetClientIp(ctx)}",
             factory: _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = limit,

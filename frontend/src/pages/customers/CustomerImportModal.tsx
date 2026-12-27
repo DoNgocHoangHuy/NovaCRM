@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ChangeEvent } from 'react'
-import { api, errorMessage } from '../../api/client'
+import { api, downloadFile, errorMessage, uploadFile } from '../../api/client'
 import type {
   CustomerRequest, CustomerStatus, CustomerType, ImportCustomersResult, LeadSource,
 } from '../../api/types'
@@ -74,13 +74,31 @@ export function CustomerImportModal({
   const [importRows, setImportRows] = useState<CustomerRequest[]>([])
   const [importResult, setImportResult] = useState<ImportCustomersResult | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
+  const [parsing, setParsing] = useState(false)
   const [importing, setImporting] = useState(false)
 
-  function onFileSelected(e: ChangeEvent<HTMLInputElement>) {
+  async function onFileSelected(e: ChangeEvent<HTMLInputElement>) {
     setImportError(null)
     setImportResult(null)
     const file = e.target.files?.[0]
     if (!file) return
+
+    if (file.name.toLowerCase().endsWith('.xlsx')) {
+      setParsing(true)
+      try {
+        const fd = new FormData()
+        fd.append('file', file)
+        const parsed = await uploadFile<CustomerRequest[]>('/api/customers/parse-excel', fd)
+        setImportRows(parsed)
+      } catch (err) {
+        setImportError(errorMessage(err))
+        setImportRows([])
+      } finally {
+        setParsing(false)
+      }
+      return
+    }
+
     const reader = new FileReader()
     reader.onload = () => {
       try {
@@ -157,12 +175,21 @@ export function CustomerImportModal({
   }
 
   return (
-    <Modal wide title="Nhập khách hàng từ file CSV" subtitle="Hỗ trợ tối đa 500 dòng mỗi lần nhập; kiểm tra trùng Email / MST trực tiếp trên SQL" onClose={onClose}>
+    <Modal wide title="Nhập khách hàng từ Excel / CSV" subtitle="Hỗ trợ file .xlsx (không lỗi font) và .csv tối đa 500 dòng; kiểm tra trùng Email / MST trên SQL" onClose={onClose}>
       <div className="status-bar">
         <span className="muted">Chưa có file mẫu? Tải về và điền dữ liệu theo cột chuẩn.</span>
-        <button type="button" className="btn small" onClick={downloadSampleCsv}>
-          <Icon name="download" size={14} /> Tải file CSV mẫu
-        </button>
+        <div className="inline-actions">
+          <button
+            type="button"
+            className="btn small primary"
+            onClick={() => void downloadFile('/api/customers/import-template.xlsx', 'mau-import-khach-hang.xlsx').catch((err) => toast.error(errorMessage(err)))}
+          >
+            <Icon name="download" size={14} /> File mẫu Excel (.xlsx)
+          </button>
+          <button type="button" className="btn small" onClick={downloadSampleCsv}>
+            <Icon name="download" size={14} /> File mẫu CSV
+          </button>
+        </div>
       </div>
 
       {importError && <ErrorBox message={importError} />}
@@ -170,9 +197,16 @@ export function CustomerImportModal({
         <SuccessBox message={`Hoàn tất: đã nhập ${importResult.imported} khách hàng, bỏ qua ${importResult.skipped} dòng.`} />
       )}
 
-      <Field label="Chọn file CSV (UTF-8)">
-        <input type="file" accept=".csv,text/csv" style={{ paddingTop: 9 }} onChange={onFileSelected} />
+      <Field label="Chọn file Excel (.xlsx) hoặc CSV (UTF-8)">
+        <input
+          type="file"
+          accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          style={{ paddingTop: 9 }}
+          disabled={parsing}
+          onChange={(e) => void onFileSelected(e)}
+        />
       </Field>
+      {parsing && <p className="muted" style={{ marginTop: 8 }}>Đang đọc dữ liệu từ file Excel…</p>}
 
       {importRows.length > 0 && (
         <>

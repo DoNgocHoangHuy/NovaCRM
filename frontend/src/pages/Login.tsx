@@ -43,7 +43,7 @@ function AuthShell({ children }: { children: ReactNode }) {
 }
 
 export default function Login() {
-  const { login } = useAuth()
+  const { login, verifyTwoFactor } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const fromRaw = (location.state as { from?: string } | null)?.from
@@ -51,6 +51,8 @@ export default function Login() {
   const [email, setEmail] = useState(demoAccounts[0]?.email ?? '')
   const [password, setPassword] = useState('')
   const [showPwd, setShowPwd] = useState(false)
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<string | null>(null)
+  const [otpCode, setOtpCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -58,7 +60,27 @@ export default function Login() {
     setBusy(true)
     setError(null)
     try {
-      await login(targetEmail, targetPassword)
+      const outcome = await login(targetEmail, targetPassword)
+      if (outcome?.requiresTwoFactor && outcome.challengeToken) {
+        setTwoFactorChallenge(outcome.challengeToken)
+        setOtpCode('')
+        return
+      }
+      navigate(redirectTo, { replace: true })
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submitTwoFactor(e: FormEvent) {
+    e.preventDefault()
+    if (!twoFactorChallenge || !verifyTwoFactor) return
+    setBusy(true)
+    setError(null)
+    try {
+      await verifyTwoFactor(twoFactorChallenge, otpCode.trim())
       navigate(redirectTo, { replace: true })
     } catch (err) {
       setError(errorMessage(err))
@@ -76,6 +98,44 @@ export default function Login() {
     setEmail(acc.email)
     setPassword(acc.pass)
     await doLogin(acc.email, acc.pass)
+  }
+
+  if (twoFactorChallenge) {
+    return (
+      <AuthShell>
+        <form className="login-form" onSubmit={(e) => void submitTwoFactor(e)}>
+          <div className="login-form-head">
+            <h1>Xác thực 2 lớp (2FA)</h1>
+            <p>Nhập mã 6 số từ ứng dụng Authenticator cho <strong>{email}</strong></p>
+          </div>
+          {error && <ErrorBox message={error} />}
+          <Field label="Mã xác thực (OTP 6 số)">
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={10}
+              required
+              autoFocus
+              placeholder="000000"
+              value={otpCode}
+              onChange={(e) => setOtpCode(e.target.value)}
+            />
+          </Field>
+          <button className="btn primary block login-submit" disabled={busy}>
+            {busy ? 'Đang xác thực…' : 'Xác nhận đăng nhập'}
+          </button>
+          <button
+            type="button"
+            className="btn block"
+            disabled={busy}
+            onClick={() => { setTwoFactorChallenge(null); setOtpCode(''); setError(null) }}
+          >
+            Quay lại đăng nhập
+          </button>
+        </form>
+      </AuthShell>
+    )
   }
 
   return (

@@ -24,8 +24,8 @@ public class EmployeeService(
 
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            var s = query.Search.Trim();
-            q = q.Where(e => e.FullName.Contains(s) || e.Email.Contains(s) || e.Code.Contains(s));
+            var norm = VietnameseText.Normalize(query.Search);
+            q = q.Where(e => e.SearchText.Contains(norm));
         }
 
         var ordered = (query.SortBy?.ToLowerInvariant()) switch

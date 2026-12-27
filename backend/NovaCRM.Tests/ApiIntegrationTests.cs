@@ -25,10 +25,12 @@ using NovaCRM.Application.Features.Employees;
 using NovaCRM.Application.Features.Kpi;
 using NovaCRM.Application.Features.Notes;
 using NovaCRM.Application.Features.Opportunities;
+using NovaCRM.Application.Features.Products;
 using NovaCRM.Application.Features.Quotes;
 using NovaCRM.Application.Features.RecycleBin;
 using NovaCRM.Application.Features.Reports;
 using NovaCRM.Application.Features.Search;
+using NovaCRM.Domain.Entities;
 using NovaCRM.Domain.Enums;
 using NovaCRM.Infrastructure.Persistence;
 using NovaCRM.Infrastructure.Seed;
@@ -36,16 +38,33 @@ using NovaCRM.Infrastructure.Services;
 
 namespace NovaCRM.Tests;
 
-public sealed record CapturedEmail(string To, string Subject, string HtmlBody);
+public sealed record CapturedEmail(string To, string Subject, string HtmlBody, IReadOnlyList<EmailAttachment>? Attachments = null);
 
 public sealed class CapturingEmailSender : IEmailSender
 {
     public ConcurrentQueue<CapturedEmail> Sent { get; } = new();
 
-    public Task SendAsync(string toEmail, string subject, string htmlBody, CancellationToken ct = default)
+    public Task SendAsync(
+        string toEmail,
+        string subject,
+        string htmlBody,
+        CancellationToken ct = default,
+        IReadOnlyList<EmailAttachment>? attachments = null)
     {
-        Sent.Enqueue(new CapturedEmail(toEmail, subject, htmlBody));
+        Sent.Enqueue(new CapturedEmail(toEmail, subject, htmlBody, attachments));
         return Task.CompletedTask;
+    }
+
+    public async Task<CapturedEmail?> WaitForAsync(Func<CapturedEmail, bool> predicate, int timeoutMs = 3000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            var found = Sent.LastOrDefault(predicate);
+            if (found is not null) return found;
+            await Task.Delay(25);
+        }
+        return Sent.LastOrDefault(predicate);
     }
 }
 
@@ -210,8 +229,8 @@ public class ApiIntegrationTests(NovaCrmFactory factory) : IClassFixture<NovaCrm
         Assert.DoesNotContain("devResetToken", rawBody, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("token", rawBody, StringComparison.OrdinalIgnoreCase);
 
-        // Kiểm tra email đã gửi chứa đúng PublicBaseUrl cố định và KHÔNG chứa evil-phishing.example
-        var email = factory.EmailCapture.Sent.LastOrDefault(e =>
+        // Kiểm tra email đã gửi qua hàng đợi nền chứa đúng PublicBaseUrl cố định và KHÔNG chứa evil-phishing.example
+        var email = await factory.EmailCapture.WaitForAsync(e =>
             e.To == "sales3@novacrm.local" && e.Subject.Contains("đặt lại mật khẩu", StringComparison.OrdinalIgnoreCase));
         Assert.NotNull(email);
         Assert.Contains("https://crm.novacrm.test/reset-password?", email!.HtmlBody);
@@ -1032,5 +1051,293 @@ public class ApiIntegrationTests(NovaCrmFactory factory) : IClassFixture<NovaCrm
         var (manager, _, _) = await factory.LoginAsAsync("manager@novacrm.local", "Demo@12345");
         var badRes = await manager.GetAsync("/api/reports/export/kpi?year=2026&month=13");
         Assert.Equal(HttpStatusCode.BadRequest, badRes.StatusCode);
+    }
+
+    [Fact]
+    public async Task Quote_LoweredUnitPriceRequiresApproval_AndServerPdfAndEmailAttachmentWork()
+    {
+        var (sales, _, _) = await factory.LoginAsAsync("sales1@novacrm.local", "Demo@12345");
+        var (manager, _, _) = await factory.LoginAsAsync("manager@novacrm.local", "Demo@12345");
+
+        // Tạo sản phẩm giá niêm yết 100 triệu
+        var prodRes = await manager.PostAsJsonAsync("/api/products", new ProductRequest
+        {
+            Code = $"SP-{Guid.NewGuid():N}"[..12].ToUpperInvariant(),
+            Name = "Gói Phần Mềm Niêm Yết",
+            Unit = "Gói",
+            UnitPrice = 100_000_000m,
+            IsActive = true
+        });
+        Assert.Equal(HttpStatusCode.Created, prodRes.StatusCode);
+        var product = (await prodRes.Content.ReadFromJsonAsync<ProductDto>(NovaCrmFactory.JsonOptions))!;
+
+        var custRes = await sales.PostAsJsonAsync("/api/customers", new CustomerRequest
+        {
+            Name = "Khách Test Hạ Giá & PDF",
+            Email = $"pdf-{Guid.NewGuid():N}@novacrm.local",
+            Type = CustomerType.Company
+        });
+        var customer = (await custRes.Content.ReadFromJsonAsync<CustomerDetail>(NovaCrmFactory.JsonOptions))!;
+
+        // Sales hạ trực tiếp UnitPrice xuống 70 triệu (CK ghi 0%) → chiết khấu thực 30% phải yêu cầu phê duyệt!
+        var quoteRes = await sales.PostAsJsonAsync("/api/quotes", new QuoteRequest
+        {
+            CustomerId = customer.Id,
+            ValidUntil = BusinessTime.TodayStartUtc().AddDays(15),
+            TaxPercent = 10,
+            Items = [new QuoteItemRequest { ProductId = product.Id, Quantity = 1, UnitPrice = 70_000_000m, DiscountPercent = 0 }]
+        });
+        Assert.Equal(HttpStatusCode.Created, quoteRes.StatusCode);
+        var quote = (await quoteRes.Content.ReadFromJsonAsync<QuoteDetail>(NovaCrmFactory.JsonOptions))!;
+        Assert.True(quote.RequiresApproval);
+        Assert.Equal(30m, quote.MaxDiscountPercent);
+
+        // Sales cố gửi thẳng không qua duyệt → bị chặn 400
+        var bypassRes = await sales.PatchAsJsonAsync($"/api/quotes/{quote.Id}/status", new ChangeQuoteStatusRequest { Status = QuoteStatus.Sent });
+        Assert.Equal(HttpStatusCode.BadRequest, bypassRes.StatusCode);
+
+        // Xuất PDF phía server trả đúng file PDF hợp lệ (%PDF-)
+        var pdfRes = await sales.GetAsync($"/api/quotes/{quote.Id}/pdf");
+        Assert.Equal(HttpStatusCode.OK, pdfRes.StatusCode);
+        Assert.Equal("application/pdf", pdfRes.Content.Headers.ContentType?.MediaType);
+        var pdfBytes = await pdfRes.Content.ReadAsByteArrayAsync();
+        Assert.True(pdfBytes.Length > 500);
+        Assert.Equal("%PDF-", System.Text.Encoding.ASCII.GetString(pdfBytes, 0, 5));
+
+        // Manager gửi email báo giá → tự động đính kèm file PDF
+        var sendRes = await manager.PostAsJsonAsync($"/api/quotes/{quote.Id}/send-email", new SendQuoteEmailRequest
+        {
+            RecipientEmail = customer.Email,
+            CustomMessage = "Gửi kèm bản PDF báo giá"
+        });
+        Assert.Equal(HttpStatusCode.NoContent, sendRes.StatusCode);
+        var sentEmail = await factory.EmailCapture.WaitForAsync(e => e.To == customer.Email && e.Subject.Contains(quote.Code));
+        Assert.NotNull(sentEmail);
+        Assert.NotNull(sentEmail!.Attachments);
+        Assert.Single(sentEmail.Attachments!);
+        Assert.EndsWith(".pdf", sentEmail.Attachments![0].FileName);
+        Assert.Equal("%PDF-", System.Text.Encoding.ASCII.GetString(sentEmail.Attachments[0].Content, 0, 5));
+    }
+
+    [Fact]
+    public async Task Auth_MultiTabRefreshGraceWindow_PreservesNewSession_AndFailedLoginAudited()
+    {
+        var (admin, _, _) = await factory.LoginAsAsync("admin@novacrm.local", "Admin@12345");
+        var email = $"grace-{Guid.NewGuid():N}@novacrm.local";
+        Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync("/api/auth/register", new RegisterRequest
+        {
+            Email = email, Password = "ValidPassword1", FullName = "User Đa Tab", Role = "Sales"
+        })).StatusCode);
+
+        // Đăng nhập sai mật khẩu trả thông báo chung (không lộ tồn tại) và ghi AuditLog LoginFailed
+        var anon = factory.CreateClient();
+        var badLogin = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequest { Email = email, Password = "WrongPassword9" });
+        Assert.Equal(HttpStatusCode.Unauthorized, badLogin.StatusCode);
+        var badBody = await badLogin.Content.ReadAsStringAsync();
+        Assert.Contains("Email hoặc mật khẩu không đúng", badBody);
+
+        var (client, _, cookie1) = await factory.LoginAsAsync(email, "ValidPassword1");
+        var rawCookie1 = cookie1.Split(';')[0];
+
+        // Tab 1 refresh thành công → xoay vòng sang cookie2
+        var tab1Req = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh") { Content = JsonContent.Create(new { }) };
+        tab1Req.Headers.Add("Cookie", rawCookie1);
+        var tab1Res = await client.SendAsync(tab1Req);
+        Assert.Equal(HttpStatusCode.OK, tab1Res.StatusCode);
+        var cookie2 = tab1Res.Headers.GetValues("Set-Cookie").First(c => c.StartsWith("novacrm_refresh=")).Split(';')[0];
+
+        // Tab 2 đua gửi lại cookie1 ngay sau đó trong cửa sổ ân hạn 20s → trả 409 Conflict nhưng KHÔNG huỷ cookie2!
+        var tab2Req = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh") { Content = JsonContent.Create(new { }) };
+        tab2Req.Headers.Add("Cookie", rawCookie1);
+        var tab2Res = await client.SendAsync(tab2Req);
+        Assert.Equal(HttpStatusCode.Conflict, tab2Res.StatusCode);
+
+        // Cookie2 của Tab 1 vẫn hợp lệ và tiếp tục refresh bình thường!
+        var followReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh") { Content = JsonContent.Create(new { }) };
+        followReq.Headers.Add("Cookie", cookie2);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(followReq)).StatusCode);
+
+        // Kiểm tra AuditLog đã ghi nhận LoginFailed
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.True(await db.AuditLogs.AnyAsync(a => a.Action == "LoginFailed" && a.Summary.Contains(email)));
+    }
+
+    [Fact]
+    public async Task Search_VietnameseAccentInsensitive_AndExcelTemplateParseWork()
+    {
+        var (manager, _, _) = await factory.LoginAsAsync("manager@novacrm.local", "Demo@12345");
+        var uniqueTag = Guid.NewGuid().ToString("N")[..6];
+
+        var created = await manager.PostAsJsonAsync("/api/customers", new CustomerRequest
+        {
+            Name = $"Công ty Điện tử Đạt Nguyễn {uniqueTag}",
+            City = "Đà Nẵng",
+            Email = $"vn-{uniqueTag}@novacrm.local",
+            Type = CustomerType.Company
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        // Tìm không dấu (gồm cả chữ đ → d)
+        var listRes = await manager.GetFromJsonAsync<PagedResult<CustomerListItem>>(
+            $"/api/customers?search={WebUtility.UrlEncode($"dat nguyen {uniqueTag}")}", NovaCrmFactory.JsonOptions);
+        Assert.NotNull(listRes);
+        Assert.Contains(listRes!.Items, c => c.Name.Contains(uniqueTag));
+
+        var searchHits = await manager.GetFromJsonAsync<List<NovaCRM.Application.Features.Search.SearchHitDto>>(
+            $"/api/search?q={WebUtility.UrlEncode($"dien tu dat nguyen {uniqueTag}")}", NovaCrmFactory.JsonOptions);
+        Assert.NotNull(searchHits);
+        Assert.Contains(searchHits!, h => h.Title.Contains(uniqueTag));
+
+        // Tải mẫu Excel (.xlsx) và gửi lại /parse-excel
+        var tplRes = await manager.GetAsync("/api/customers/import-template.xlsx");
+        Assert.Equal(HttpStatusCode.OK, tplRes.StatusCode);
+        var xlsxBytes = await tplRes.Content.ReadAsByteArrayAsync();
+
+        using var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(xlsxBytes), "file", "mau.xlsx");
+        var parseRes = await manager.PostAsync("/api/customers/parse-excel", form);
+        Assert.Equal(HttpStatusCode.OK, parseRes.StatusCode);
+        var parsedRows = await parseRes.Content.ReadFromJsonAsync<List<CustomerRequest>>(NovaCrmFactory.JsonOptions);
+        Assert.NotNull(parsedRows);
+        Assert.Equal(2, parsedRows!.Count);
+        Assert.Equal("Công ty TNHH Ánh Dương", parsedRows[0].Name);
+    }
+
+    [Fact]
+    public async Task Notifications_DetectsStaleOpenOpportunities()
+    {
+        var (sales, salesAuth, _) = await factory.LoginAsAsync("sales1@novacrm.local", "Demo@12345");
+        var custRes = await sales.PostAsJsonAsync("/api/customers", new CustomerRequest
+        {
+            Name = $"KH Ngủ Đông {Guid.NewGuid():N}"[..24],
+            Type = CustomerType.Company
+        });
+        var cust = (await custRes.Content.ReadFromJsonAsync<CustomerDetail>(NovaCrmFactory.JsonOptions))!;
+
+        Guid oppId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var opp = new Opportunity
+            {
+                Code = CodeGenerator.New("CH"),
+                Title = "Cơ hội bỏ quên 25 ngày",
+                CustomerId = cust.Id,
+                OwnerId = salesAuth.User.EmployeeId,
+                Stage = OpportunityStage.Proposal,
+                Amount = 80_000_000m,
+                CreatedAt = DateTime.UtcNow.AddDays(-25),
+                UpdatedAt = DateTime.UtcNow.AddDays(-25)
+            };
+            db.Opportunities.Add(opp);
+            await db.SaveChangesAsync();
+            // Đẩy lùi UpdatedAt về 25 ngày trước trực tiếp để mô phỏng cơ hội ngủ đông
+            opp.UpdatedAt = DateTime.UtcNow.AddDays(-25);
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE Opportunities SET CreatedAt = {DateTime.UtcNow.AddDays(-25)}, UpdatedAt = {DateTime.UtcNow.AddDays(-25)} WHERE Id = {opp.Id}");
+            oppId = opp.Id;
+        }
+
+        var summary = await sales.GetFromJsonAsync<NovaCRM.Application.Features.Notifications.NotificationSummaryDto>(
+            "/api/notifications", NovaCrmFactory.JsonOptions);
+        Assert.NotNull(summary);
+        Assert.Contains(summary!.Items, n => n.Category == "StaleOpportunity" && n.Link == $"/pipeline?open={oppId}");
+    }
+
+    [Fact]
+    public async Task Auth_TwoFactorTotp_SetupEnableLoginChallengeAndDisable()
+    {
+        var (admin, _, _) = await factory.LoginAsAsync("admin@novacrm.local", "Admin@12345");
+        var email = $"mfa-{Guid.NewGuid():N}@novacrm.local";
+        Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync("/api/auth/register", new RegisterRequest
+        {
+            Email = email, Password = "MfaPassword1", FullName = "Manager 2FA", Role = "Manager"
+        })).StatusCode);
+
+        var (mgr, _, _) = await factory.LoginAsAsync(email, "MfaPassword1");
+
+        // 1. Lấy khoá thiết lập TOTP
+        var setup = await mgr.GetFromJsonAsync<TwoFactorSetupResponse>("/api/auth/2fa/setup", NovaCrmFactory.JsonOptions);
+        Assert.NotNull(setup);
+        Assert.False(setup!.Enabled);
+        Assert.Contains("otpauth://totp/", setup.OtpauthUri);
+
+        // 2. Sinh mã OTP 6 số chuẩn RFC 6238 từ SharedKey và kích hoạt 2FA (nhận phiên mới liền mạch)
+        var otp = ComputeTotp(setup.SharedKey);
+        var enableRes = await mgr.PostAsJsonAsync("/api/auth/2fa/enable", new TwoFactorCodeRequest { Code = otp });
+        Assert.Equal(HttpStatusCode.OK, enableRes.StatusCode);
+        var enabledAuth = (await enableRes.Content.ReadFromJsonAsync<AuthResponse>(NovaCrmFactory.JsonOptions))!;
+        Assert.True(enabledAuth.User.TwoFactorEnabled);
+
+        // 3. Đăng nhập lại → trả RequiresTwoFactor = true + ChallengeToken (KHÔNG dùng được cho /api/auth/me)
+        var anon = factory.CreateClient();
+        var step1 = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequest { Email = email, Password = "MfaPassword1" });
+        Assert.Equal(HttpStatusCode.OK, step1.StatusCode);
+        var step1Auth = (await step1.Content.ReadFromJsonAsync<AuthResponse>(NovaCrmFactory.JsonOptions))!;
+        Assert.True(step1Auth.RequiresTwoFactor);
+        Assert.False(string.IsNullOrWhiteSpace(step1Auth.TwoFactorChallengeToken));
+        Assert.True(string.IsNullOrEmpty(step1Auth.AccessToken));
+
+        var probe = factory.CreateClient();
+        probe.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", step1Auth.TwoFactorChallengeToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await probe.GetAsync("/api/auth/me")).StatusCode);
+
+        // 4. Hoàn tất bước 2 bằng mã OTP hợp lệ → nhận JWT thật và gọi /api/auth/me thành công
+        var step2 = await anon.PostAsJsonAsync("/api/auth/login-2fa", new VerifyTwoFactorLoginRequest
+        {
+            ChallengeToken = step1Auth.TwoFactorChallengeToken!,
+            Code = ComputeTotp(setup.SharedKey)
+        });
+        Assert.Equal(HttpStatusCode.OK, step2.StatusCode);
+        var step2Auth = (await step2.Content.ReadFromJsonAsync<AuthResponse>(NovaCrmFactory.JsonOptions))!;
+        Assert.False(step2Auth.RequiresTwoFactor);
+        Assert.False(string.IsNullOrWhiteSpace(step2Auth.AccessToken));
+
+        var authed = factory.CreateClient();
+        authed.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", step2Auth.AccessToken);
+        var me = await authed.GetFromJsonAsync<UserInfoDto>("/api/auth/me", NovaCrmFactory.JsonOptions);
+        Assert.True(me!.TwoFactorEnabled);
+
+        // 5. Tắt 2FA bằng mật khẩu + OTP (nhận phiên mới với TwoFactorEnabled = false)
+        var disableRes = await authed.PostAsJsonAsync("/api/auth/2fa/disable", new DisableTwoFactorRequest
+        {
+            CurrentPassword = "MfaPassword1",
+            Code = ComputeTotp(setup.SharedKey)
+        });
+        Assert.Equal(HttpStatusCode.OK, disableRes.StatusCode);
+        var disabledAuth = (await disableRes.Content.ReadFromJsonAsync<AuthResponse>(NovaCrmFactory.JsonOptions))!;
+        Assert.False(disabledAuth.User.TwoFactorEnabled);
+    }
+
+    private static string ComputeTotp(string base32Secret)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var cleaned = base32Secret.Replace(" ", "").TrimEnd('=').ToUpperInvariant();
+        var bytes = new List<byte>();
+        int buffer = 0, bits = 0;
+        foreach (var ch in cleaned)
+        {
+            var val = alphabet.IndexOf(ch);
+            if (val < 0) continue;
+            buffer = (buffer << 5) | val;
+            bits += 5;
+            if (bits >= 8)
+            {
+                bits -= 8;
+                bytes.Add((byte)((buffer >> bits) & 0xFF));
+            }
+        }
+        var timestep = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
+        var counter = BitConverter.GetBytes(timestep);
+        if (BitConverter.IsLittleEndian) Array.Reverse(counter);
+        using var hmac = new System.Security.Cryptography.HMACSHA1(bytes.ToArray());
+        var hash = hmac.ComputeHash(counter);
+        var offset = hash[^1] & 0x0F;
+        var binary = ((hash[offset] & 0x7F) << 24)
+            | ((hash[offset + 1] & 0xFF) << 16)
+            | ((hash[offset + 2] & 0xFF) << 8)
+            | (hash[offset + 3] & 0xFF);
+        return (binary % 1_000_000).ToString("D6");
     }
 }

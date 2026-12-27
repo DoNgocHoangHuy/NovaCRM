@@ -1,15 +1,14 @@
 import type { FormEvent } from 'react'
 import type { Opportunity, Product } from '../../api/types'
-import { CustomerCombobox } from '../../components/AsyncCombobox'
+import { CustomerCombobox, ProductCombobox } from '../../components/AsyncCombobox'
 import { Icon } from '../../components/icons'
 import { ErrorBox, Field, Modal } from '../../components/ui'
 import { money, percent } from '../../format'
-import { lineTotal, makeRow } from './quoteForm'
+import { effectiveRowDiscount, lineTotal, makeRow } from './quoteForm'
 import type { LineRow, QuoteForm } from './quoteForm'
 
 export function QuoteFormModal({
   form,
-  products,
   customerOpps,
   error,
   saving,
@@ -20,13 +19,12 @@ export function QuoteFormModal({
   onClose,
 }: {
   form: QuoteForm
-  products: Product[]
   customerOpps: Opportunity[]
   error: string | null
   saving: boolean
   onChange: (form: QuoteForm) => void
   onUpdateItem: (key: number, patch: Partial<LineRow>) => void
-  onSelectProduct: (key: number, productId: string) => void
+  onSelectProduct: (key: number, product: Product | null) => void
   onSubmit: (e: FormEvent) => void
   onClose: () => void
 }) {
@@ -34,7 +32,7 @@ export function QuoteFormModal({
   const taxPct = Number(form.taxPercent) || 0
   const taxAmt = Math.round(subTotal * taxPct / 100)
   const grandTotal = subTotal + taxAmt
-  const maxFormDiscount = Math.max(0, ...form.items.map((r) => Number(r.discountPercent) || 0))
+  const maxFormDiscount = Math.max(0, ...form.items.map(effectiveRowDiscount))
   const formNeedsApproval = maxFormDiscount > 15 || grandTotal >= 500_000_000
 
   return (
@@ -100,11 +98,13 @@ export function QuoteFormModal({
               <tbody>
                 {form.items.map((row) => (
                   <tr key={row.key}>
-                    <td>
-                      <select value={row.productId} onChange={(e) => onSelectProduct(row.key, e.target.value)}>
-                        <option value="">— Tự nhập —</option>
-                        {products.map((p) => <option key={p.id} value={p.id}>{p.code} - {p.name}</option>)}
-                      </select>
+                    <td style={{ minWidth: 180 }}>
+                      <ProductCombobox
+                        value={row.productId}
+                        initialLabel={row.productLabel}
+                        placeholder="— Tự nhập / Tìm SP —"
+                        onChange={(prod) => onSelectProduct(row.key, prod)}
+                      />
                     </td>
                     <td>
                       <input required placeholder="Tên hạng mục" value={row.description}

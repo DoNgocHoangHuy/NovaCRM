@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
-import { session } from '../api/client'
+import { api, session, setUnauthorizedHandler } from '../api/client'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { SearchBox } from '../components/ui'
 import { compact, date, money, percent, signedPercent, toDateInput, toDateOnlyIso } from '../format'
 import { localizeLabel } from '../labels'
+import { effectiveRowDiscount, makeRow } from '../pages/quotes/quoteForm'
 import { ForbiddenPage, NotFoundPage } from '../pages/StatusPages'
 import { buildContractPrintHtml, buildQuotePrintHtml, moneyInWords } from '../utils/printDoc'
 
@@ -131,5 +132,31 @@ describe('NovaCRM Frontend Core & UX', () => {
     expect(contractHtml).not.toContain('#4f46e5')
     expect(contractHtml).not.toContain('·')
     expect(moneyInWords(-500_000)).toBe('Âm năm trăm nghìn đồng')
+  })
+
+  it('effectiveRowDiscount detects lowered unitPrice below catalog list price even with 0% discount', () => {
+    const row = makeRow({ productId: 'p1', catalogPrice: 100_000_000, unitPrice: '75000000', discountPercent: '0' })
+    expect(effectiveRowDiscount(row)).toBe(25)
+  })
+
+  it('does not clear session or force logout when /api/auth/refresh fails with 429 rate-limit', async () => {
+    const onUnauth = vi.fn()
+    setUnauthorizedHandler(onUnauth)
+    session.set({
+      accessToken: 'active-token',
+      accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      user: { id: 'u1', email: 'a@b.vn', fullName: 'Test', employeeId: null, roles: ['Sales'] },
+    }, false)
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{}', { status: 401 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 429 }))
+
+    await expect(api('/api/dashboard')).rejects.toThrow(/Không thể làm mới phiên tạm thời/i)
+    expect(onUnauth).not.toHaveBeenCalled()
+    expect(session.get()?.accessToken).toBe('active-token')
+
+    fetchSpy.mockRestore()
+    session.clear()
   })
 })

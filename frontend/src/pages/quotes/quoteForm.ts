@@ -3,6 +3,8 @@ import { toDateInput } from '../../format'
 export type LineRow = {
   key: number
   productId: string
+  productLabel?: string
+  catalogPrice?: number
   description: string
   quantity: string
   unitPrice: string
@@ -27,6 +29,8 @@ let rowSeq = 1
 export const makeRow = (init?: Partial<Omit<LineRow, 'key'>>): LineRow => ({
   key: rowSeq++,
   productId: init?.productId ?? '',
+  productLabel: init?.productLabel,
+  catalogPrice: init?.catalogPrice,
   description: init?.description ?? '',
   quantity: init?.quantity ?? '1',
   unitPrice: init?.unitPrice ?? '0',
@@ -54,4 +58,16 @@ export const lineTotal = (r: LineRow): number => {
   const p = Number(r.unitPrice) || 0
   const d = Number(r.discountPercent) || 0
   return Math.round(q * p * (1 - d / 100))
+}
+
+/** Chiết khấu thực tế so với giá niêm yết danh mục (ngăn hạ UnitPrice với CK 0%). */
+export const effectiveRowDiscount = (r: LineRow): number => {
+  const nominal = Number(r.discountPercent) || 0
+  if (r.catalogPrice && r.catalogPrice > 0) {
+    const unit = Number(r.unitPrice) || 0
+    const netUnit = unit * (1 - nominal / 100)
+    const vsList = Math.max(0, Math.round((1 - netUnit / r.catalogPrice) * 10000) / 100)
+    return Math.max(nominal, vsList)
+  }
+  return nominal
 }

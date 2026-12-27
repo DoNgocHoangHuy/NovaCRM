@@ -24,7 +24,7 @@ npm run dev
 
 ```bash
 npm run lint          # Kiểm tra mã nguồn bằng Oxlint
-npm test -- --run     # Chạy toàn bộ 18 unit & page integration tests (Vitest + RTL)
+npm test -- --run     # Chạy toàn bộ 21 unit & page integration tests (Vitest + RTL)
 npm run build         # Kiểm tra TypeScript (tsc -b) và đóng gói production (Vite)
 npm run preview       # Xem thử bản build production cục bộ
 ```
@@ -33,12 +33,12 @@ npm run preview       # Xem thử bản build production cục bộ
 
 ```text
 src/
-├── api/          # HTTP client (AccessToken trong RAM, HttpOnly cookie refresh, RFC 5987 download, AbortSignal)
-├── auth/         # AuthContext (applySession, refreshProfile), ProtectedRoute
-├── components/   # Layout (Ctrl+K, Chuông thông báo, SignalR, Đổi mật khẩu, Avatar), Modal stack, FilterChips, TableSkeleton, EmptyState, NotesPanel, AttachmentsPanel, AsyncCombobox
-├── pages/        # 12+ trang nghiệp vụ lazy-loaded (Dashboard, Customers, Pipeline, Quotes, Contracts, Activities, Products, Employees, Kpi, Reports, AuditLogs, RecycleBin, Login/Forgot/Reset)
+├── api/          # HTTP client (AccessToken trong RAM, HttpOnly cookie refresh khoá đa tab navigator.locks + BroadcastChannel, chỉ logout khi 401, RFC 5987 download)
+├── auth/         # AuthContext (2FA TOTP step, applySession, refreshProfile), ProtectedRoute
+├── components/   # Layout (Ctrl+K, Bell, SignalR, Đổi MK, 2FA TOTP, Avatar), AsyncCombobox (Customer + Product), NotesPanel, AttachmentsPanel, FilterChips, TableSkeleton
+├── pages/        # 12+ trang nghiệp vụ lazy-loaded (nhập Excel .xlsx/CSV, tải PDF báo giá server, RecycleBin, Login/2FA/Forgot/Reset)
 ├── realtime/     # Kết nối SignalR tự động làm mới token, tự kết nối lại và xử lý SessionRevoked
 ├── styles/       # CSS chia module: tokens, layout, controls, surfaces, features, login, responsive
 ├── test/         # Unit tests & Page integration tests (Vitest + React Testing Library)
-└── utils/        # Mẫu in PDF Báo giá/Hợp đồng (đọc số tiền bằng chữ), định dạng tiền/phần trăm vi-VN
+└── utils/        # Mẫu in Báo giá/Hợp đồng (đọc số tiền bằng chữ), định dạng tiền/phần trăm vi-VN
 ```

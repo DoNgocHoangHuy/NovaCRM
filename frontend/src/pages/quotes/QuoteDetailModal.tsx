@@ -1,7 +1,9 @@
+import { downloadFile, errorMessage } from '../../api/client'
 import type { QuoteDetail, QuoteStatus } from '../../api/types'
 import { AttachmentsPanel } from '../../components/AttachmentsPanel'
 import { Icon } from '../../components/icons'
 import { Badge, ErrorBox, Modal } from '../../components/ui'
+import { useToast } from '../../components/useToast'
 import { date, dateTime, money, num, percent } from '../../format'
 import { approvalStatusLabel, quoteStatusLabel } from '../../labels'
 import { printQuote } from '../../utils/printDoc'
@@ -35,6 +37,8 @@ export function QuoteDetailModal({
   onConvert: (q: QuoteDetail) => void
   onDelete: (id: string, code: string) => void
 }) {
+  const toast = useToast()
+
   return (
     <Modal wide title={`Báo giá ${detail.code}`} subtitle={detail.customerName} onClose={onClose}>
       {actionError && <ErrorBox message={actionError} />}
@@ -58,8 +62,15 @@ export function QuoteDetailModal({
           <Badge value={detail.status} label={quoteStatusLabel[detail.status]} />
         </div>
         <div className="inline-actions">
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => void downloadFile(`/api/quotes/${detail.id}/pdf`, `BaoGia-${detail.code}.pdf`).then(() => toast.success(`Đã tải PDF báo giá ${detail.code}.`)).catch((e) => toast.error(errorMessage(e)))}
+          >
+            <Icon name="download" size={14} /> Tải PDF
+          </button>
           <button type="button" className="btn small" onClick={() => printQuote(detail)}>
-            <Icon name="printer" size={14} /> In / PDF
+            <Icon name="printer" size={14} /> In
           </button>
           <button type="button" className="btn small" disabled={actionBusy} onClick={() => onClone(detail.id)}>
             <Icon name="copy" size={14} /> Nhân bản

@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace NovaCRM.Application.Features.Notifications;
 
-public class NotificationService(IApplicationDbContext db, ICurrentUser user) : INotificationService
+public class NotificationService(IApplicationDbContext db, ICurrentUser user, CrmSettings settings) : INotificationService
 {
     public async Task<NotificationSummaryDto> GetSummaryAsync(CancellationToken ct = default)
     {
@@ -172,6 +172,77 @@ public class NotificationService(IApplicationDbContext db, ICurrentUser user) : 
                 $"Trễ dự kiến chốt: {o.Title}",
                 $"{o.Code}, {o.Customer}",
                 $"/pipeline?open={o.Id}", o.Close));
+        }
+
+        // 6b. Cơ hội đang mở lâu không được chăm sóc (không có lịch/ghi chú/cập nhật quá N ngày)
+        var staleThresholdDays = Math.Max(1, settings.StaleOpportunityDays);
+        var staleCutoff = now.AddDays(-staleThresholdDays);
+        var openOpps = await db.Opportunities
+            .Where(o => (all || o.OwnerId == emp) && o.Stage != OpportunityStage.Won && o.Stage != OpportunityStage.Lost)
+            .Select(o => new
+            {
+                o.Id,
+                o.Code,
+                o.Title,
+                o.CustomerId,
+                Customer = o.Customer.Name,
+                LastModified = o.UpdatedAt ?? o.CreatedAt
+            })
+            .ToListAsync(ct);
+
+        if (openOpps.Count > 0)
+        {
+            var oppIds = openOpps.Select(o => o.Id).ToList();
+            var custIds = openOpps.Select(o => o.CustomerId).Distinct().ToList();
+
+            var actByOpp = await db.Activities
+                .Where(a => a.OpportunityId != null && oppIds.Contains(a.OpportunityId.Value))
+                .GroupBy(a => a.OpportunityId!.Value)
+                .Select(g => new { Key = g.Key, Last = g.Max(a => a.CompletedAt ?? a.CreatedAt) })
+                .ToDictionaryAsync(x => x.Key, x => x.Last, ct);
+
+            var actByCust = await db.Activities
+                .Where(a => a.CustomerId != null && custIds.Contains(a.CustomerId.Value))
+                .GroupBy(a => a.CustomerId!.Value)
+                .Select(g => new { Key = g.Key, Last = g.Max(a => a.CompletedAt ?? a.CreatedAt) })
+                .ToDictionaryAsync(x => x.Key, x => x.Last, ct);
+
+            var noteByOpp = await db.EntityNotes
+                .Where(n => n.EntityType == "Opportunity" && oppIds.Contains(n.EntityId))
+                .GroupBy(n => n.EntityId)
+                .Select(g => new { Key = g.Key, Last = g.Max(n => n.CreatedAt) })
+                .ToDictionaryAsync(x => x.Key, x => x.Last, ct);
+
+            var noteByCust = await db.EntityNotes
+                .Where(n => n.EntityType == "Customer" && custIds.Contains(n.EntityId))
+                .GroupBy(n => n.EntityId)
+                .Select(g => new { Key = g.Key, Last = g.Max(n => n.CreatedAt) })
+                .ToDictionaryAsync(x => x.Key, x => x.Last, ct);
+
+            var staleList = openOpps
+                .Select(o =>
+                {
+                    var lastTouch = o.LastModified;
+                    if (actByOpp.TryGetValue(o.Id, out var a1) && a1 > lastTouch) lastTouch = a1;
+                    if (actByCust.TryGetValue(o.CustomerId, out var a2) && a2 > lastTouch) lastTouch = a2;
+                    if (noteByOpp.TryGetValue(o.Id, out var n1) && n1 > lastTouch) lastTouch = n1;
+                    if (noteByCust.TryGetValue(o.CustomerId, out var n2) && n2 > lastTouch) lastTouch = n2;
+                    return new { o.Id, o.Code, o.Title, o.Customer, LastTouch = lastTouch };
+                })
+                .Where(x => x.LastTouch < staleCutoff)
+                .OrderBy(x => x.LastTouch)
+                .Take(6)
+                .ToList();
+
+            foreach (var o in staleList)
+            {
+                var idleDays = Math.Max(staleThresholdDays, (int)(now - o.LastTouch).TotalDays);
+                items.Add(new NotificationItemDto(
+                    $"opp-stale-{o.Id}", "StaleOpportunity", idleDays >= staleThresholdDays * 2 ? "danger" : "warning",
+                    $"Cơ hội {idleDays} ngày chưa chăm sóc: {o.Title}",
+                    $"{o.Code}, {o.Customer}",
+                    $"/pipeline?open={o.Id}", o.LastTouch));
+            }
         }
 
         // 7. Ghi chú có @mention nhân viên hiện tại trong 7 ngày gần nhất (kiểm tra quyền xem bản ghi cha)

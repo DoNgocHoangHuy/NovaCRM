@@ -18,6 +18,8 @@ public class Customer : BaseEntity
     public LeadSource Source { get; set; } = LeadSource.Other;
     public CustomerStatus Status { get; set; } = CustomerStatus.Lead;
     public string? Notes { get; set; }
+    /// <summary>Chuỗi tìm kiếm không dấu tiếng Việt (tự đồng bộ khi lưu).</summary>
+    public string SearchText { get; set; } = string.Empty;
 
     public Guid? OwnerId { get; set; }
     public Employee? Owner { get; set; }

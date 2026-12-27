@@ -33,6 +33,35 @@ public class DatabaseSeeder(
             await SeedDemoDataAsync(ct);
             await SeedDemoQuotesAndContractsAsync(ct);
         }
+
+        await BackfillSearchTextAsync(ct);
+    }
+
+    /// <summary>Đồng bộ SearchText không dấu cho dữ liệu cũ đã tồn tại trước khi thêm cột.</summary>
+    private async Task BackfillSearchTextAsync(CancellationToken ct)
+    {
+        var changed = false;
+
+        var customers = await db.Customers.IgnoreQueryFilters().Where(x => x.SearchText == "").ToListAsync(ct);
+        foreach (var c in customers) { ApplicationDbContext.RefreshSearchText(c); changed = true; }
+
+        var products = await db.Products.IgnoreQueryFilters().Where(x => x.SearchText == "").ToListAsync(ct);
+        foreach (var p in products) { ApplicationDbContext.RefreshSearchText(p); changed = true; }
+
+        var employees = await db.Employees.IgnoreQueryFilters().Where(x => x.SearchText == "").ToListAsync(ct);
+        foreach (var e in employees) { ApplicationDbContext.RefreshSearchText(e); changed = true; }
+
+        var opps = await db.Opportunities.IgnoreQueryFilters().Where(x => x.SearchText == "").ToListAsync(ct);
+        foreach (var o in opps) { ApplicationDbContext.RefreshSearchText(o); changed = true; }
+
+        var contracts = await db.Contracts.IgnoreQueryFilters().Where(x => x.SearchText == "").ToListAsync(ct);
+        foreach (var c in contracts) { ApplicationDbContext.RefreshSearchText(c); changed = true; }
+
+        var activities = await db.Activities.IgnoreQueryFilters().Where(x => x.SearchText == "").ToListAsync(ct);
+        foreach (var a in activities) { ApplicationDbContext.RefreshSearchText(a); changed = true; }
+
+        if (changed)
+            await db.SaveChangesAsync(ct);
     }
 
     private async Task SeedAdminAsync(CancellationToken ct)

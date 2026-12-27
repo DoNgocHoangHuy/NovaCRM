@@ -76,6 +76,7 @@ public interface IQuoteService
     Task<QuoteDetail> ApproveAsync(Guid id, QuoteApprovalDecisionRequest request, CancellationToken ct = default);
     Task<QuoteDetail> RejectApprovalAsync(Guid id, QuoteApprovalDecisionRequest request, CancellationToken ct = default);
     Task<QuoteDetail> CloneAsync(Guid id, CancellationToken ct = default);
+    Task<(byte[] PdfBytes, string FileName)> ExportPdfAsync(Guid id, CancellationToken ct = default);
     Task SendToCustomerEmailAsync(Guid id, SendQuoteEmailRequest request, CancellationToken ct = default);
     Task DeleteAsync(Guid id, CancellationToken ct = default);
 }

@@ -21,6 +21,7 @@ public class Contract : BaseEntity
     public DateTime? EndDate { get; set; }
     public string? PaymentTerms { get; set; }
     public string? Notes { get; set; }
+    public string SearchText { get; set; } = string.Empty;
 
     public ICollection<ContractPayment> Payments { get; set; } = new List<ContractPayment>();
 

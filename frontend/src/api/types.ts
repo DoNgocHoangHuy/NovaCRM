@@ -16,10 +16,15 @@ export type Priority = 'Low' | 'Normal' | 'High' | 'Urgent'
 export type BulkActionResult = { affected: number; skipped: number; errors: string[] }
 
 export type UserInfo = {
-  id: string; email: string; fullName: string; employeeId: string | null; roles: string[]; avatarUrl?: string | null
+  id: string; email: string; fullName: string; employeeId: string | null; roles: string[]
+  avatarUrl?: string | null; twoFactorEnabled?: boolean
 }
 export type AuthResponse = {
   accessToken: string; accessTokenExpiresAt: string; refreshToken?: string | null; user: UserInfo
+  requiresTwoFactor?: boolean; twoFactorChallengeToken?: string | null
+}
+export type TwoFactorSetupResponse = {
+  sharedKey: string; formattedKey: string; otpauthUri: string; enabled: boolean
 }
 export type ForgotPasswordResponse = { message: string }
 

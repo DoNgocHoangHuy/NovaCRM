@@ -19,6 +19,8 @@ public class RefreshToken
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime ExpiresAt { get; set; }
     public DateTime? RevokedAt { get; set; }
+    /// <summary>Hash của refresh token mới thay thế khi xoay vòng hợp lệ (null nếu bị thu hồi do logout/bảo mật).</summary>
+    public string? ReplacedByTokenHash { get; set; }
 
     public bool IsActive => RevokedAt == null && ExpiresAt > DateTime.UtcNow;
 }

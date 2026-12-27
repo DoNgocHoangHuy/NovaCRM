@@ -31,14 +31,36 @@ public class Quote : BaseEntity
 
     public ICollection<QuoteItem> Items { get; set; } = new List<QuoteItem>();
 
-    /// <summary>Tính lại tổng tiền và đánh giá yêu cầu phê duyệt từ danh sách dòng hàng.</summary>
-    public void ApplyTotals(IEnumerable<QuoteItem> items, decimal discountThreshold = 15m, decimal amountThreshold = 500_000_000m)
+    /// <summary>
+    /// Tính lại tổng tiền và đánh giá yêu cầu phê duyệt từ danh sách dòng hàng.
+    /// Khi truyền <paramref name="catalogPrices"/>, chiết khấu thực tế của từng dòng được so với giá niêm yết danh mục
+    /// nhằm ngăn hành vi hạ thẳng UnitPrice kèm DiscountPercent = 0% để né phê duyệt.
+    /// </summary>
+    public void ApplyTotals(
+        IEnumerable<QuoteItem> items,
+        decimal discountThreshold = 15m,
+        decimal amountThreshold = 500_000_000m,
+        IReadOnlyDictionary<Guid, decimal>? catalogPrices = null)
     {
         var list = items as IList<QuoteItem> ?? items.ToList();
         SubTotal = list.Sum(i => i.LineTotal);
         TaxAmount = Math.Round(SubTotal * TaxPercent / 100m, 2);
         Total = SubTotal + TaxAmount;
-        MaxDiscountPercent = list.Count == 0 ? 0m : list.Max(i => i.DiscountPercent);
+
+        decimal EffectiveDiscount(QuoteItem i)
+        {
+            var nominal = i.DiscountPercent;
+            if (catalogPrices is not null && i.ProductId is { } pid &&
+                catalogPrices.TryGetValue(pid, out var listPrice) && listPrice > 0m)
+            {
+                var netUnit = i.UnitPrice * (1m - i.DiscountPercent / 100m);
+                var vsList = Math.Max(0m, Math.Round((1m - netUnit / listPrice) * 100m, 2));
+                return Math.Max(nominal, vsList);
+            }
+            return nominal;
+        }
+
+        MaxDiscountPercent = list.Count == 0 ? 0m : list.Max(EffectiveDiscount);
         RequiresApproval = MaxDiscountPercent > discountThreshold || Total >= amountThreshold;
         if (!RequiresApproval)
         {

@@ -10,4 +10,5 @@ public class Product : BaseEntity
     public string Unit { get; set; } = "Cái";
     public decimal UnitPrice { get; set; }
     public bool IsActive { get; set; } = true;
+    public string SearchText { get; set; } = string.Empty;
 }

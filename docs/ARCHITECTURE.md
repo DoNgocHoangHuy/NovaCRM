@@ -187,10 +187,10 @@ erDiagram
 
 | Nhóm | Endpoint |
 |---|---|
-| **Auth** | `POST /api/auth/login`, `refresh`, `logout`, `forgot-password`, `reset-password-token`, `register` (Admin), `change-password`, `reset-password` (Admin), `GET /api/auth/me` |
-| **Customers** | `GET/POST/PUT/DELETE /api/customers`, `GET /{id}/overview` (360°), `POST /transfer`, `POST /import`, `POST /bulk-delete`, `POST /bulk-status`, `POST/PUT/DELETE /{id}/contacts` |
+| **Auth** | `POST /api/auth/login`, `login-2fa`, `refresh`, `logout`, `forgot-password`, `reset-password-token`, `register` (Admin), `change-password`, `reset-password` (Admin), `GET /api/auth/me`, `GET /api/auth/2fa/setup`, `POST /api/auth/2fa/enable`, `disable` (Admin/Manager) |
+| **Customers** | `GET/POST/PUT/DELETE /api/customers`, `GET /{id}/overview` (360°), `POST /transfer`, `POST /import`, `POST /parse-excel`, `GET /import-template.xlsx`, `POST /bulk-delete`, `POST /bulk-status`, `POST/PUT/DELETE /{id}/contacts` |
 | **Opportunities** | `GET/POST/PUT/DELETE /api/opportunities`, `GET /pipeline`, `PATCH /{id}/stage` |
-| **Quotes** | `GET/POST/PUT/DELETE /api/quotes`, `POST /{id}/clone`, `PATCH /{id}/status`, `POST /{id}/submit-approval`, `POST /{id}/approve`, `POST /{id}/reject-approval`, `POST /{id}/send-email` |
+| **Quotes** | `GET/POST/PUT/DELETE /api/quotes`, `GET /{id}/pdf` (QuestPDF), `POST /{id}/clone`, `PATCH /{id}/status`, `POST /{id}/submit-approval`, `POST /{id}/approve`, `POST /{id}/reject-approval`, `POST /{id}/send-email` (đính kèm PDF) |
 | **Contracts & Payments** | `GET/POST/PUT/DELETE /api/contracts`, `POST /from-quote/{quoteId}`, `PATCH /{id}/status`, `GET/POST /{id}/payments`, `PUT/DELETE /{id}/payments/{paymentId}`, `PATCH /{id}/payments/{paymentId}/pay` |
 | **Activities** | `GET/POST/PUT/DELETE /api/activities`, `GET /calendar`, `POST /{id}/complete`, `/cancel`, `POST /bulk-complete`, `/bulk-delete` |
 | **Notes & Attachments** | `GET/POST /api/notes`, `PATCH /api/notes/{id}/pin`, `DELETE /api/notes/{id}`, `GET/POST /api/attachments`, `POST /api/attachments/avatar`, `GET /api/attachments/avatars/{id}` (public inline image), `GET /api/attachments/{id}/download`, `DELETE /api/attachments/{id}` |

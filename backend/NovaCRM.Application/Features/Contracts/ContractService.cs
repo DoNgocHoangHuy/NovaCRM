@@ -21,8 +21,8 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
         var q = Visible();
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            var s = query.Search.Trim();
-            q = q.Where(c => c.Code.Contains(s) || c.Title.Contains(s) || c.Customer.Name.Contains(s));
+            var norm = VietnameseText.Normalize(query.Search);
+            q = q.Where(c => c.SearchText.Contains(norm) || c.Customer.SearchText.Contains(norm));
         }
         if (query.Status is { } status) q = q.Where(c => c.Status == status);
         if (query.CustomerId is { } cid) q = q.Where(c => c.CustomerId == cid);

@@ -61,7 +61,6 @@ export default function Quotes() {
     }),
     [page, search, status, pendingOnly, sortBy, sortDir],
   )
-  const products = useApi((signal) => api<Paged<Product>>('/api/products', { query: { pageSize: 200, isActive: true }, signal }), [])
 
   const [detail, setDetail] = useState<QuoteDetail | null>(null)
   const [actionBusy, setActionBusy] = useState(false)
@@ -139,10 +138,18 @@ export default function Quotes() {
     setForm((cur) => (cur ? { ...cur, items: cur.items.map((r) => (r.key === key ? { ...r, ...patch } : r)) } : cur))
   }
 
-  function selectProduct(key: number, productId: string) {
-    const prod = products.data?.items.find((p) => p.id === productId)
-    if (prod) updateItem(key, { productId, description: prod.name, unitPrice: String(prod.unitPrice) })
-    else updateItem(key, { productId: '' })
+  function selectProduct(key: number, prod: Product | null) {
+    if (prod) {
+      updateItem(key, {
+        productId: prod.id,
+        productLabel: `${prod.code} - ${prod.name}`,
+        catalogPrice: prod.unitPrice,
+        description: prod.name,
+        unitPrice: String(prod.unitPrice),
+      })
+    } else {
+      updateItem(key, { productId: '', productLabel: undefined, catalogPrice: undefined })
+    }
   }
 
   async function saveQuote(e: FormEvent) {
@@ -444,7 +451,6 @@ export default function Quotes() {
       {form && (
         <QuoteFormModal
           form={form}
-          products={products.data?.items ?? []}
           customerOpps={customerOpps.data?.items ?? []}
           error={formError}
           saving={saving}

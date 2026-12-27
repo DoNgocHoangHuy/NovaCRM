@@ -23,10 +23,8 @@ public class CustomerService(IApplicationDbContext db, ICurrentUser user) : ICus
 
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            var s = query.Search.Trim();
-            q = q.Where(c => c.Name.Contains(s) || c.Code.Contains(s)
-                || (c.Email != null && c.Email.Contains(s))
-                || (c.Phone != null && c.Phone.Contains(s)));
+            var norm = VietnameseText.Normalize(query.Search);
+            q = q.Where(c => c.SearchText.Contains(norm));
         }
         if (query.Status is { } status) q = q.Where(c => c.Status == status);
         if (query.Type is { } type) q = q.Where(c => c.Type == type);
@@ -217,6 +215,7 @@ public class CustomerService(IApplicationDbContext db, ICurrentUser user) : ICus
 
         var defaultOwner = user.EmployeeId;
         var errors = new List<string>();
+        var usedBatchCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var toAdd = new List<Customer>();
 
         for (var i = 0; i < request.Items.Count; i++)
@@ -249,7 +248,9 @@ public class CustomerService(IApplicationDbContext db, ICurrentUser user) : ICus
                 continue;
             }
 
-            var customer = new Customer { Code = CodeGenerator.New("KH") };
+            string code;
+            do { code = CodeGenerator.New("KH"); } while (!usedBatchCodes.Add(code));
+            var customer = new Customer { Code = code };
             Apply(customer, row);
             customer.OwnerId = user.CanViewAll && row.OwnerId is { } oid ? oid : defaultOwner;
             toAdd.Add(customer);

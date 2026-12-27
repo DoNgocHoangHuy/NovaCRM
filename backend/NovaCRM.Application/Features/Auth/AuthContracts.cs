@@ -52,13 +52,49 @@ public class ResetPasswordWithTokenRequest
 
 public record ForgotPasswordResponse(string Message);
 
-public record UserInfoDto(string Id, string Email, string FullName, Guid? EmployeeId, IReadOnlyList<string> Roles, string? AvatarUrl = null);
+public class VerifyTwoFactorLoginRequest
+{
+    [Required] public string ChallengeToken { get; set; } = string.Empty;
+    [Required, StringLength(12, MinimumLength = 6)] public string Code { get; set; } = string.Empty;
+}
 
-public record AuthResponse(string AccessToken, DateTime AccessTokenExpiresAt, string? RefreshToken, UserInfoDto User);
+public class TwoFactorCodeRequest
+{
+    [Required, StringLength(12, MinimumLength = 6)] public string Code { get; set; } = string.Empty;
+}
+
+public class DisableTwoFactorRequest
+{
+    [Required] public string CurrentPassword { get; set; } = string.Empty;
+    [Required, StringLength(12, MinimumLength = 6)] public string Code { get; set; } = string.Empty;
+}
+
+public record TwoFactorSetupResponse(string SharedKey, string FormattedKey, string OtpauthUri, bool Enabled);
+
+public record UserInfoDto(
+    string Id,
+    string Email,
+    string FullName,
+    Guid? EmployeeId,
+    IReadOnlyList<string> Roles,
+    string? AvatarUrl = null,
+    bool TwoFactorEnabled = false);
+
+public record AuthResponse(
+    string AccessToken,
+    DateTime AccessTokenExpiresAt,
+    string? RefreshToken,
+    UserInfoDto User,
+    bool RequiresTwoFactor = false,
+    string? TwoFactorChallengeToken = null);
 
 public interface IAuthService
 {
     Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken ct = default);
+    Task<AuthResponse> VerifyTwoFactorLoginAsync(VerifyTwoFactorLoginRequest request, CancellationToken ct = default);
+    Task<TwoFactorSetupResponse> GetTwoFactorSetupAsync(string userId, CancellationToken ct = default);
+    Task<AuthResponse> EnableTwoFactorAsync(string userId, string code, CancellationToken ct = default);
+    Task<AuthResponse> DisableTwoFactorAsync(string userId, DisableTwoFactorRequest request, CancellationToken ct = default);
     Task<AuthResponse> RefreshAsync(string refreshToken, CancellationToken ct = default);
     Task LogoutAsync(string refreshToken, CancellationToken ct = default);
     Task<UserInfoDto> RegisterAsync(RegisterRequest request, CancellationToken ct = default);

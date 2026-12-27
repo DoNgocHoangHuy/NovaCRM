@@ -10,6 +10,7 @@ import { roleLabel } from '../labels'
 import { restartRealtime, startRealtime, stopRealtime, subscribeRealtime } from '../realtime/hub'
 import { BrandMark, Icon } from './icons'
 import type { IconName } from './icons'
+import { TwoFactorPanel } from './TwoFactorPanel'
 import { Avatar, Badge, ErrorBox, Field, Loading, Modal, SuccessBox } from './ui'
 import { useToast } from './useToast'
 
@@ -523,6 +524,10 @@ export default function Layout() {
               <button className="btn primary" disabled={savingPwd}>{savingPwd ? 'Đang lưu…' : 'Cập nhật mật khẩu'}</button>
             </div>
           </form>
+
+          {isManager && (
+            <TwoFactorPanel enabled={Boolean(user.twoFactorEnabled)} onChanged={refreshProfile} />
+          )}
         </Modal>
       )}
     </div>

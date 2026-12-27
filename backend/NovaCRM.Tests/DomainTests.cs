@@ -279,4 +279,59 @@ public class CommonUtilityTests
         Assert.True(dealClosedEarlyMayVn >= BusinessTime.StartOfMonthUtc(2026, 5));
         Assert.True(dealClosedEarlyMayVn < BusinessTime.StartOfNextMonthUtc(2026, 5));
     }
+
+    [Fact]
+    public void CodeGenerator_Uses8HexCharactersToAvoidBatchCollisions()
+    {
+        var code = CodeGenerator.New("KH");
+        var parts = code.Split('-');
+        Assert.Equal(3, parts.Length);
+        Assert.Equal(8, parts[2].Length);
+    }
+
+    [Fact]
+    public void Quote_EffectiveDiscount_DetectsLoweredUnitPriceBelowCatalog()
+    {
+        var productId = Guid.NewGuid();
+        var quote = new Quote { TaxPercent = 10 };
+        var catalog = new Dictionary<Guid, decimal> { [productId] = 100_000_000m };
+
+        quote.ApplyTotals(
+            [new QuoteItem { ProductId = productId, Quantity = 1, UnitPrice = 75_000_000m, DiscountPercent = 0m }],
+            discountThreshold: 15m,
+            amountThreshold: 500_000_000m,
+            catalogPrices: catalog);
+
+        Assert.Equal(25m, quote.MaxDiscountPercent);
+        Assert.True(quote.RequiresApproval);
+    }
+
+    [Fact]
+    public void VietnameseText_Normalize_StripsDiacriticsAndLetterD()
+    {
+        Assert.Equal("nguyen van dat - da nang", VietnameseText.Normalize("  Nguyễn   Văn Đạt - Đà Nẵng  "));
+        Assert.Equal("cong ty dien tu", VietnameseText.Normalize("Công ty Điện tử"));
+    }
+
+    [Fact]
+    public void BusinessTime_MoneyInWords_ReadsVietnameseAmounts()
+    {
+        Assert.Equal("Không đồng", BusinessTime.MoneyInWords(0));
+        Assert.Equal("Mười lăm triệu năm trăm nghìn đồng", BusinessTime.MoneyInWords(15_500_000m));
+        Assert.Equal("Âm năm trăm nghìn đồng", BusinessTime.MoneyInWords(-500_000m));
+    }
+
+    [Fact]
+    public void CustomerExcelHelper_RoundTripsSampleXlsx()
+    {
+        var bytes = NovaCRM.Application.Features.Customers.CustomerExcelHelper.BuildSampleXlsx();
+        using var ms = new MemoryStream(bytes);
+        var parsed = NovaCRM.Application.Features.Customers.CustomerExcelHelper.ParseXlsx(ms);
+
+        Assert.Equal(2, parsed.Count);
+        Assert.Equal("Công ty TNHH Ánh Dương", parsed[0].Name);
+        Assert.Equal("Đà Nẵng", parsed[0].City);
+        Assert.Equal("Nguyễn Minh Khôi", parsed[1].Name);
+        Assert.Equal(CustomerType.Individual, parsed[1].Type);
+    }
 }
