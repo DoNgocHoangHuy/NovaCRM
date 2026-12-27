@@ -788,4 +788,249 @@ public class ApiIntegrationTests(NovaCrmFactory factory) : IClassFixture<NovaCrm
         Assert.Equal(0m, report.MonthlyPerformance.First(m => m.Month == 4).Revenue);
         Assert.Equal(dealAmount, report.MonthlyPerformance.First(m => m.Month == 5).Revenue);
     }
+
+    [Fact]
+    public async Task AvatarUpload_ServesImageWithoutAuth_WhileNonAvatarEmployeeDocEnforcesRbac()
+    {
+        var (admin, adminAuth, _) = await factory.LoginAsAsync("admin@novacrm.local", "Admin@12345");
+        var (sales, _, _) = await factory.LoginAsAsync("sales1@novacrm.local", "Demo@12345");
+        var anon = factory.CreateClient();
+
+        // PNG 1x1 hợp lệ (magic bytes 89 50 4E 47)
+        var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D };
+        using (var avatarForm = new MultipartFormDataContent())
+        {
+            var imgContent = new ByteArrayContent(pngBytes);
+            imgContent.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            avatarForm.Add(imgContent, "file", "avatar.png");
+            var upAvatar = await sales.PostAsync("/api/attachments/avatar", avatarForm);
+            Assert.Equal(HttpStatusCode.OK, upAvatar.StatusCode);
+            var json = await upAvatar.Content.ReadFromJsonAsync<Dictionary<string, string>>();
+            Assert.NotNull(json);
+            var avatarUrl = json!["avatarUrl"];
+            Assert.StartsWith("/api/attachments/avatars/", avatarUrl);
+
+            // Thẻ <img> của trình duyệt không mang Bearer JWT phải tải được ảnh 200 OK
+            var imgRes = await anon.GetAsync(avatarUrl);
+            Assert.Equal(HttpStatusCode.OK, imgRes.StatusCode);
+            Assert.Equal("image/png", imgRes.Content.Headers.ContentType?.MediaType);
+        }
+
+        // Tài liệu nhân sự PDF (không phải Avatar) gắn với Admin → Sales KHÔNG được tải (404)
+        using (var docForm = new MultipartFormDataContent())
+        {
+            docForm.Add(new StringContent("Employee"), "entityType");
+            docForm.Add(new StringContent(adminAuth.User.EmployeeId!.Value.ToString()), "entityId");
+            docForm.Add(new StringContent("HRDoc"), "category");
+            var pdfContent = new ByteArrayContent(Encoding.UTF8.GetBytes("%PDF-1.4 confidential"));
+            pdfContent.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+            docForm.Add(pdfContent, "file", "luong-noi-bo.pdf");
+            var upDoc = await admin.PostAsync("/api/attachments", docForm);
+            Assert.Equal(HttpStatusCode.Created, upDoc.StatusCode);
+            var doc = (await upDoc.Content.ReadFromJsonAsync<AttachmentDto>(NovaCrmFactory.JsonOptions))!;
+
+            Assert.Equal(HttpStatusCode.NotFound, (await sales.GetAsync(doc.DownloadUrl)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync(doc.DownloadUrl)).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task RecycleBin_PurgeWithChildrenReturns409_AndRestoreCustomerRestoresContacts()
+    {
+        var (admin, _, _) = await factory.LoginAsAsync("admin@novacrm.local", "Admin@12345");
+
+        var cRes = await admin.PostAsJsonAsync("/api/customers", new CustomerRequest
+        {
+            Name = "KH Test Purge & Restore Contact",
+            Type = CustomerType.Company,
+            Email = $"purge-{Guid.NewGuid():N}@test.vn",
+            Status = CustomerStatus.Lead,
+            Source = LeadSource.Website
+        });
+        var cust = (await cRes.Content.ReadFromJsonAsync<CustomerDetail>(NovaCrmFactory.JsonOptions))!;
+
+        var ctRes = await admin.PostAsJsonAsync($"/api/customers/{cust.Id}/contacts", new ContactRequest
+        {
+            FullName = "Người Liên Hệ Quan Trọng",
+            Position = "Giám đốc",
+            IsPrimary = true
+        });
+        Assert.Equal(HttpStatusCode.Created, ctRes.StatusCode);
+
+        var oppRes = await admin.PostAsJsonAsync("/api/opportunities", new OpportunityRequest
+        {
+            Title = "Cơ hội ràng buộc FK",
+            CustomerId = cust.Id,
+            Amount = 15_000_000m
+        });
+        var opp = (await oppRes.Content.ReadFromJsonAsync<OpportunityDetail>(NovaCrmFactory.JsonOptions))!;
+
+        // Xoá mềm khách hàng (cascade cả Contact và Opportunity)
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/customers/{cust.Id}")).StatusCode);
+
+        // Xoá vĩnh viễn khách hàng khi còn Opportunity con phải trả 409 Conflict (không được crash 500)
+        var purgeBlocked = await admin.DeleteAsync($"/api/recycle-bin/Customer/{cust.Id}");
+        Assert.Equal(HttpStatusCode.Conflict, purgeBlocked.StatusCode);
+
+        // Khôi phục khách hàng → Contact phải được khôi phục theo, không bị mất vĩnh viễn!
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/recycle-bin/Customer/{cust.Id}/restore", null)).StatusCode);
+        var restored = (await admin.GetFromJsonAsync<CustomerDetail>($"/api/customers/{cust.Id}", NovaCrmFactory.JsonOptions))!;
+        Assert.Contains(restored.Contacts, x => x.FullName == "Người Liên Hệ Quan Trọng");
+
+        // Xoá mềm lại, purge Opportunity trước rồi mới purge Customer → thành công 204!
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/recycle-bin/Opportunity/{opp.Id}/restore", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/customers/{cust.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/recycle-bin/Opportunity/{opp.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/recycle-bin/Customer/{cust.Id}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Quote_BlocksEditWhilePendingApproval_SupportsClone_AndNotifiesSalesOnApproval()
+    {
+        var (sales, _, _) = await factory.LoginAsAsync("sales1@novacrm.local", "Demo@12345");
+        var (manager, _, _) = await factory.LoginAsAsync("manager@novacrm.local", "Demo@12345");
+        var cust = (await sales.GetFromJsonAsync<PagedResult<CustomerListItem>>("/api/customers?pageSize=5", NovaCrmFactory.JsonOptions))!.Items[0];
+
+        var qRes = await sales.PostAsJsonAsync("/api/quotes", new QuoteRequest
+        {
+            CustomerId = cust.Id,
+            ValidUntil = BusinessTime.TodayStartUtc().AddDays(15),
+            TaxPercent = 10,
+            Items = [new QuoteItemRequest { Description = "Gói CRM Pro", Quantity = 1, UnitPrice = 60_000_000m, DiscountPercent = 20 }]
+        });
+        var quote = (await qRes.Content.ReadFromJsonAsync<QuoteDetail>(NovaCrmFactory.JsonOptions))!;
+        Assert.Equal(HttpStatusCode.OK, (await sales.PostAsync($"/api/quotes/{quote.Id}/submit-approval", null)).StatusCode);
+
+        // TOCTOU: Sales KHÔNG được phép sửa báo giá khi đang Chờ duyệt (400)
+        var pendingDetail = (await sales.GetFromJsonAsync<QuoteDetail>($"/api/quotes/{quote.Id}", NovaCrmFactory.JsonOptions))!;
+        var tamperRes = await sales.PutAsJsonAsync($"/api/quotes/{quote.Id}", new QuoteRequest
+        {
+            CustomerId = cust.Id,
+            ValidUntil = pendingDetail.ValidUntil,
+            TaxPercent = 10,
+            RowVersion = pendingDetail.RowVersion,
+            Items = [new QuoteItemRequest { Description = "Gói CRM Pro", Quantity = 1, UnitPrice = 60_000_000m, DiscountPercent = 90 }]
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, tamperRes.StatusCode);
+
+        // Manager duyệt kèm RowVersion → thành công; Sales nhận thông báo kết quả duyệt trong chuông!
+        var approveRes = await manager.PostAsJsonAsync($"/api/quotes/{quote.Id}/approve", new QuoteApprovalDecisionRequest
+        {
+            Note = "OK giảm 20%",
+            RowVersion = pendingDetail.RowVersion
+        });
+        Assert.Equal(HttpStatusCode.OK, approveRes.StatusCode);
+
+        var salesNotif = (await sales.GetFromJsonAsync<NovaCRM.Application.Features.Notifications.NotificationSummaryDto>("/api/notifications", NovaCrmFactory.JsonOptions))!;
+        Assert.Contains(salesNotif.Items, n => n.Title.Contains(quote.Code));
+
+        // Nhân bản báo giá → tạo bản Nháp mới khác mã & giữ nguyên dòng hàng
+        var cloneRes = await sales.PostAsync($"/api/quotes/{quote.Id}/clone", null);
+        Assert.Equal(HttpStatusCode.Created, cloneRes.StatusCode);
+        var cloned = (await cloneRes.Content.ReadFromJsonAsync<QuoteDetail>(NovaCrmFactory.JsonOptions))!;
+        Assert.NotEqual(quote.Id, cloned.Id);
+        Assert.NotEqual(quote.Code, cloned.Code);
+        Assert.Equal(QuoteStatus.Draft, cloned.Status);
+        Assert.Single(cloned.Items);
+    }
+
+    [Fact]
+    public async Task ContractPayment_DueTodayVietnam_IsNotOverdue_AndTerminatedContractBlocksPayments()
+    {
+        var (sales, _, _) = await factory.LoginAsAsync("sales1@novacrm.local", "Demo@12345");
+        var cust = (await sales.GetFromJsonAsync<PagedResult<CustomerListItem>>("/api/customers?pageSize=5", NovaCrmFactory.JsonOptions))!.Items[0];
+
+        var cRes = await sales.PostAsJsonAsync("/api/contracts", new ContractRequest
+        {
+            CustomerId = cust.Id,
+            Title = "HĐ kiểm thử hạn thanh toán hôm nay",
+            Value = 100_000_000m,
+            StartDate = BusinessTime.TodayStartUtc(),
+            EndDate = BusinessTime.TodayStartUtc().AddMonths(6)
+        });
+        var contract = (await cRes.Content.ReadFromJsonAsync<ContractDetail>(NovaCrmFactory.JsonOptions))!;
+        Assert.Equal(HttpStatusCode.OK, (await sales.PatchAsJsonAsync($"/api/contracts/{contract.Id}/status", new ChangeContractStatusRequest { Status = ContractStatus.Active })).StatusCode);
+
+        // Hạn thanh toán = 00:00 hôm nay giờ VN (17:00 UTC hôm qua) → KHÔNG được đánh dấu Quá hạn!
+        var payRes = await sales.PostAsJsonAsync($"/api/contracts/{contract.Id}/payments", new ContractPaymentRequest
+        {
+            Title = "Đợt 1 hôm nay",
+            Amount = 50_000_000m,
+            DueDate = BusinessTime.TodayStartUtc()
+        });
+        Assert.Equal(HttpStatusCode.Created, payRes.StatusCode);
+        var pay = (await payRes.Content.ReadFromJsonAsync<ContractPaymentDto>(NovaCrmFactory.JsonOptions))!;
+        Assert.False(pay.IsOverdue);
+        Assert.Equal(PaymentStatus.Pending, pay.Status);
+
+        // Ghi nhận thu 1 lần OK, ghi nhận lần 2 bị chặn 400
+        Assert.Equal(HttpStatusCode.OK, (await sales.PatchAsJsonAsync($"/api/contracts/{contract.Id}/payments/{pay.Id}/pay", new MarkPaymentPaidRequest())).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await sales.PatchAsJsonAsync($"/api/contracts/{contract.Id}/payments/{pay.Id}/pay", new MarkPaymentPaidRequest())).StatusCode);
+
+        // Chấm dứt hợp đồng → không thể thêm đợt thanh toán mới (400)
+        Assert.Equal(HttpStatusCode.OK, (await sales.PatchAsJsonAsync($"/api/contracts/{contract.Id}/status", new ChangeContractStatusRequest { Status = ContractStatus.Terminated })).StatusCode);
+        var blockedPay = await sales.PostAsJsonAsync($"/api/contracts/{contract.Id}/payments", new ContractPaymentRequest
+        {
+            Title = "Đợt sau chấm dứt",
+            Amount = 10_000_000m,
+            DueDate = BusinessTime.TodayStartUtc().AddDays(7)
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, blockedPay.StatusCode);
+    }
+
+    [Fact]
+    public async Task Auth_ChangePasswordIssuesFreshSession_AndExpiredRefreshDoesNotKillOtherDevices()
+    {
+        var (admin, _, _) = await factory.LoginAsAsync("admin@novacrm.local", "Admin@12345");
+        var email = $"pwd-{Guid.NewGuid():N}@novacrm.local";
+        Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync("/api/auth/register", new RegisterRequest
+        {
+            Email = email, Password = "OldPassword1", FullName = "User Đổi MK", Role = "Sales"
+        })).StatusCode);
+
+        var (device1, auth1, cookie1) = await factory.LoginAsAsync(email, "OldPassword1");
+        var (device2, _, cookie2) = await factory.LoginAsAsync(email, "OldPassword1");
+
+        // Giả lập cookie của device1 đã hết hạn tự nhiên (RevokedAt == null, ExpiresAt < UtcNow)
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var tokens = await db.RefreshTokens.Where(t => t.UserId == auth1.User.Id).OrderBy(t => t.CreatedAt).ToListAsync();
+            tokens[0].ExpiresAt = DateTime.UtcNow.AddDays(-1);
+            await db.SaveChangesAsync();
+        }
+
+        // Gửi refresh bằng token hết hạn tự nhiên → 401 nhưng KHÔNG huỷ phiên hợp lệ của device2
+        var expiredReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh") { Content = JsonContent.Create(new { }) };
+        expiredReq.Headers.Add("Cookie", cookie1.Split(';')[0]);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await device1.SendAsync(expiredReq)).StatusCode);
+
+        var validReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh") { Content = JsonContent.Create(new { }) };
+        validReq.Headers.Add("Cookie", cookie2.Split(';')[0]);
+        Assert.Equal(HttpStatusCode.OK, (await device2.SendAsync(validReq)).StatusCode);
+
+        // Đổi mật khẩu trên device2 → trả về AccessToken mới hoạt động ngay, đồng thời vô hiệu hoá token cũ trên device1!
+        var changeRes = await device2.PostAsJsonAsync("/api/auth/change-password", new ChangePasswordRequest
+        {
+            CurrentPassword = "OldPassword1",
+            NewPassword = "NewPassword2"
+        });
+        Assert.Equal(HttpStatusCode.OK, changeRes.StatusCode);
+        var freshAuth = (await changeRes.Content.ReadFromJsonAsync<AuthResponse>(NovaCrmFactory.JsonOptions))!;
+        Assert.False(string.IsNullOrWhiteSpace(freshAuth.AccessToken));
+
+        // Token cũ của device1 bị từ chối 401 ngay lập tức
+        Assert.Equal(HttpStatusCode.Unauthorized, (await device1.GetAsync("/api/auth/me")).StatusCode);
+        // Token mới của device2 gọi API thành công 200
+        device2.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", freshAuth.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await device2.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Reports_InvalidKpiExportMonthReturns400_Not500()
+    {
+        var (manager, _, _) = await factory.LoginAsAsync("manager@novacrm.local", "Demo@12345");
+        var badRes = await manager.GetAsync("/api/reports/export/kpi?year=2026&month=13");
+        Assert.Equal(HttpStatusCode.BadRequest, badRes.StatusCode);
+    }
 }

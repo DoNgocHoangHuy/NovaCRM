@@ -65,3 +65,36 @@ const tones: Record<string, Tone> = {
   Note: 'purple',
 }
 export const toneOf = (value: string): Tone => tones[value] ?? 'gray'
+
+const combinedLabels: Record<string, string> = {
+  ...customerStatusLabel,
+  ...stageLabel,
+  ...quoteStatusLabel,
+  ...contractStatusLabel,
+  ...paymentStatusLabel,
+  ...activityTypeLabel,
+  ...activityStatusLabel,
+  ...priorityLabel,
+  Note: 'Ghi chú',
+  Customer: 'Khách hàng',
+  Opportunity: 'Cơ hội',
+  Quote: 'Báo giá',
+  Contract: 'Hợp đồng',
+  Activity: 'Lịch chăm sóc',
+  Product: 'Sản phẩm',
+  Employee: 'Nhân viên',
+  Attachment: 'Tệp đính kèm',
+}
+
+/** Dịch tên enum/nhãn tiếng Anh từ backend sang nhãn tiếng Việt chuẩn. */
+export const localizeLabel = (value: string | null | undefined): string => {
+  if (!value) return '—'
+  if (combinedLabels[value]) return combinedLabels[value]
+  // Trường hợp subtitle ghép kiểu "Customer, Tên người tải"
+  const commaIdx = value.indexOf(', ')
+  if (commaIdx > 0) {
+    const prefix = value.slice(0, commaIdx)
+    if (combinedLabels[prefix]) return `${combinedLabels[prefix]}${value.slice(commaIdx)}`
+  }
+  return value
+}

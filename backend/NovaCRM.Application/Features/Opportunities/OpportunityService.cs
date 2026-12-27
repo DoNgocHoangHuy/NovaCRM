@@ -89,7 +89,7 @@ public class OpportunityService(
 
         db.Opportunities.Add(opp);
         await db.SaveChangesAsync(ct);
-        await BroadcastPipelineAsync("created", opp.Id, ct);
+        await BroadcastPipelineAsync("created", opp.Id, opp.OwnerId, ct);
         return await GetByIdAsync(opp.Id, ct);
     }
 
@@ -109,7 +109,7 @@ public class OpportunityService(
         opp.OwnerId = await ResolveOwnerAsync(request.OwnerId, opp.OwnerId, ct);
 
         await db.SaveChangesAsync(ct);
-        await BroadcastPipelineAsync("updated", opp.Id, ct);
+        await BroadcastPipelineAsync("updated", opp.Id, opp.OwnerId, ct);
         return await GetByIdAsync(id, ct);
     }
 
@@ -117,6 +117,10 @@ public class OpportunityService(
     {
         var opp = await Visible().FirstOrDefaultAsync(o => o.Id == id, ct)
             ?? throw new NotFoundException("cơ hội", id);
+
+        if (opp.Stage == OpportunityStage.Won && request.Stage != OpportunityStage.Won
+            && await db.Contracts.AnyAsync(c => c.OpportunityId == id && (c.Status == ContractStatus.Active || c.Status == ContractStatus.Completed), ct))
+            throw new ConflictException("Cơ hội đã có hợp đồng hiệu lực hoặc hoàn thành, không thể mở lại hoặc chuyển sang Thất bại.");
 
         opp.ChangeStage(request.Stage, request.LostReason);
 
@@ -128,7 +132,7 @@ public class OpportunityService(
         }
 
         await db.SaveChangesAsync(ct);
-        await BroadcastPipelineAsync("stageChanged", opp.Id, ct);
+        await BroadcastPipelineAsync("stageChanged", opp.Id, opp.OwnerId, ct);
         return await GetByIdAsync(id, ct);
     }
 
@@ -139,17 +143,37 @@ public class OpportunityService(
 
         if (await db.Contracts.AnyAsync(c => c.OpportunityId == id, ct))
             throw new ConflictException("Cơ hội đã có hợp đồng liên kết, không thể xoá.");
+        if (await db.Quotes.AnyAsync(q => q.OpportunityId == id, ct))
+            throw new ConflictException("Cơ hội đã có báo giá liên kết, không thể xoá.");
 
+        var notes = await db.EntityNotes.Where(n => n.EntityType == "Opportunity" && n.EntityId == id).ToListAsync(ct);
+        var attachments = await db.Attachments.Where(a => a.EntityType == "Opportunity" && a.EntityId == id).ToListAsync(ct);
+        if (notes.Count > 0) db.EntityNotes.RemoveRange(notes);
+        if (attachments.Count > 0) db.Attachments.RemoveRange(attachments);
+
+        var ownerId = opp.OwnerId;
         db.Opportunities.Remove(opp);
         await db.SaveChangesAsync(ct);
-        await BroadcastPipelineAsync("deleted", id, ct);
+        await BroadcastPipelineAsync("deleted", id, ownerId, ct);
     }
 
     // ---------- helpers ----------
-    private Task BroadcastPipelineAsync(string action, Guid id, CancellationToken ct) =>
-        realtime is null
-            ? Task.CompletedTask
-            : realtime.NotifyAllAsync("PipelineUpdated", new { action, id, actor = user.FullName }, ct);
+    private async Task BroadcastPipelineAsync(string action, Guid id, Guid? ownerEmployeeId, CancellationToken ct)
+    {
+        if (realtime is null) return;
+        var payload = new { action, id, actor = user.FullName };
+        await realtime.NotifyRoleAsync(Roles.Admin, "PipelineUpdated", payload, ct);
+        await realtime.NotifyRoleAsync(Roles.Manager, "PipelineUpdated", payload, ct);
+        if (ownerEmployeeId is { } empId)
+        {
+            var ownerUserId = await db.Employees
+                .Where(e => e.Id == empId && e.IsActive && e.UserId != null)
+                .Select(e => e.UserId!)
+                .FirstOrDefaultAsync(ct);
+            if (!string.IsNullOrEmpty(ownerUserId))
+                await realtime.NotifyUserAsync(ownerUserId, "PipelineUpdated", payload, ct);
+        }
+    }
 
     private async Task EnsureCustomerAccessibleAsync(Guid customerId, CancellationToken ct)
     {
@@ -174,7 +198,7 @@ public class OpportunityService(
         o.Title = r.Title.Trim();
         o.CustomerId = r.CustomerId;
         o.Amount = r.Amount;
-        o.ExpectedCloseDate = r.ExpectedCloseDate;
+        o.ExpectedCloseDate = r.ExpectedCloseDate.HasValue ? BusinessTime.NormalizeToUtc(r.ExpectedCloseDate.Value) : null;
         o.Description = string.IsNullOrWhiteSpace(r.Description) ? null : r.Description.Trim();
     }
 

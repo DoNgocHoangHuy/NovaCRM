@@ -111,13 +111,13 @@ public class CustomerService(IApplicationDbContext db, ICurrentUser user) : ICus
         foreach (var n in notes)
             timeline.Add(new TimelineEventDto($"note-{n.Id}", "Note", n.IsPinned ? "Ghi chú (Đã ghim)" : "Ghi chú nội bộ", n.Content, n.AuthorName, "Note", n.CreatedAt, null));
         foreach (var a in activities)
-            timeline.Add(new TimelineEventDto($"act-{a.Id}", "Activity", a.Subject, $"{a.Type} · Hạn {BusinessTime.FormatDateTime(a.DueDate)}", a.AssignedName, a.Status.ToString(), a.DueDate, $"/activities?open={a.Id}"));
+            timeline.Add(new TimelineEventDto($"act-{a.Id}", "Activity", a.Subject, $"{ActivityTypeVi(a.Type)}, hạn {BusinessTime.FormatDateTime(a.DueDate)}", a.AssignedName, a.Status.ToString(), a.DueDate, $"/activities?open={a.Id}"));
         foreach (var o in opps)
-            timeline.Add(new TimelineEventDto($"opp-{o.Id}", "Opportunity", $"Cơ hội: {o.Title}", $"{o.Code} · {o.Amount:N0} đ", o.OwnerName, o.Stage.ToString(), o.CreatedAt, $"/pipeline?open={o.Id}"));
+            timeline.Add(new TimelineEventDto($"opp-{o.Id}", "Opportunity", $"Cơ hội: {o.Title}", $"{o.Code}, {BusinessTime.FormatMoney(o.Amount)}", o.OwnerName, o.Stage.ToString(), o.CreatedAt, $"/pipeline?open={o.Id}"));
         foreach (var q in quotes)
-            timeline.Add(new TimelineEventDto($"quo-{q.Id}", "Quote", $"Báo giá {q.Code}", $"Tổng {q.Total:N0} đ · Hiệu lực đến {BusinessTime.FormatDate(q.ValidUntil)}", null, q.Status.ToString(), q.CreatedAt, $"/quotes?open={q.Id}"));
+            timeline.Add(new TimelineEventDto($"quo-{q.Id}", "Quote", $"Báo giá {q.Code}", $"Tổng {BusinessTime.FormatMoney(q.Total)}, hiệu lực đến {BusinessTime.FormatDate(q.ValidUntil)}", null, q.Status.ToString(), q.CreatedAt, $"/quotes?open={q.Id}"));
         foreach (var c in contracts)
-            timeline.Add(new TimelineEventDto($"con-{c.Id}", "Contract", $"Hợp đồng: {c.Title}", $"{c.Code} · {c.Value:N0} đ", null, c.Status.ToString(), c.CreatedAt, $"/contracts?open={c.Id}"));
+            timeline.Add(new TimelineEventDto($"con-{c.Id}", "Contract", $"Hợp đồng: {c.Title}", $"{c.Code}, {BusinessTime.FormatMoney(c.Value)}", null, c.Status.ToString(), c.CreatedAt, $"/contracts?open={c.Id}"));
 
         var orderedTimeline = timeline.OrderByDescending(t => t.Timestamp).Take(40).ToList();
 
@@ -208,6 +208,13 @@ public class CustomerService(IApplicationDbContext db, ICurrentUser user) : ICus
                 : await db.Customers.Where(c => c.TaxCode != null && candidateTaxCodes.Contains(c.TaxCode)).Select(c => c.TaxCode!).ToListAsync(ct),
             StringComparer.OrdinalIgnoreCase);
 
+        var candidateOwnerIds = user.CanViewAll
+            ? request.Items.Where(r => r.OwnerId.HasValue).Select(r => r.OwnerId!.Value).Distinct().ToList()
+            : [];
+        var validOwnerIds = candidateOwnerIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await db.Employees.Where(e => candidateOwnerIds.Contains(e.Id) && e.IsActive).Select(e => e.Id).ToListAsync(ct)).ToHashSet();
+
         var defaultOwner = user.EmployeeId;
         var errors = new List<string>();
         var toAdd = new List<Customer>();
@@ -219,6 +226,12 @@ public class CustomerService(IApplicationDbContext db, ICurrentUser user) : ICus
             if (string.IsNullOrWhiteSpace(row.Name))
             {
                 errors.Add($"Dòng {lineNo}: Thiếu tên khách hàng.");
+                continue;
+            }
+
+            if (user.CanViewAll && row.OwnerId is { } requestedOwnerId && !validOwnerIds.Contains(requestedOwnerId))
+            {
+                errors.Add($"Dòng {lineNo} ({row.Name.Trim()}): Nhân viên phụ trách không tồn tại hoặc đã ngừng hoạt động.");
                 continue;
             }
 
@@ -337,15 +350,39 @@ public class CustomerService(IApplicationDbContext db, ICurrentUser user) : ICus
     {
         var contacts = await db.Contacts.Where(x => customerIds.Contains(x.CustomerId)).ToListAsync(ct);
         var opps = await db.Opportunities.Where(x => customerIds.Contains(x.CustomerId)).ToListAsync(ct);
+        var oppIds = opps.Select(x => x.Id).ToList();
         var quotes = await db.Quotes.Where(x => customerIds.Contains(x.CustomerId)).ToListAsync(ct);
+        var quoteIds = quotes.Select(x => x.Id).ToList();
+        var quoteItems = quoteIds.Count == 0
+            ? []
+            : await db.QuoteItems.Where(x => quoteIds.Contains(x.QuoteId)).ToListAsync(ct);
         var contracts = await db.Contracts.Where(x => customerIds.Contains(x.CustomerId)).ToListAsync(ct);
-        var activities = await db.Activities.Where(x => x.CustomerId != null && customerIds.Contains(x.CustomerId.Value)).ToListAsync(ct);
-        var notes = await db.EntityNotes.Where(x => x.EntityType == "Customer" && customerIds.Contains(x.EntityId)).ToListAsync(ct);
-        var attachments = await db.Attachments.Where(x => x.EntityType == "Customer" && customerIds.Contains(x.EntityId)).ToListAsync(ct);
+        var contractIds = contracts.Select(x => x.Id).ToList();
+        var payments = contractIds.Count == 0
+            ? []
+            : await db.ContractPayments.Where(x => contractIds.Contains(x.ContractId)).ToListAsync(ct);
+        var activities = await db.Activities
+            .Where(x => (x.CustomerId != null && customerIds.Contains(x.CustomerId.Value))
+                     || (x.OpportunityId != null && oppIds.Contains(x.OpportunityId.Value)))
+            .ToListAsync(ct);
+        var notes = await db.EntityNotes
+            .Where(x => (x.EntityType == "Customer" && customerIds.Contains(x.EntityId))
+                     || (x.EntityType == "Opportunity" && oppIds.Contains(x.EntityId))
+                     || (x.EntityType == "Contract" && contractIds.Contains(x.EntityId))
+                     || (x.EntityType == "Quote" && quoteIds.Contains(x.EntityId)))
+            .ToListAsync(ct);
+        var attachments = await db.Attachments
+            .Where(x => (x.EntityType == "Customer" && customerIds.Contains(x.EntityId))
+                     || (x.EntityType == "Opportunity" && oppIds.Contains(x.EntityId))
+                     || (x.EntityType == "Contract" && contractIds.Contains(x.EntityId))
+                     || (x.EntityType == "Quote" && quoteIds.Contains(x.EntityId)))
+            .ToListAsync(ct);
 
         if (contacts.Count > 0) db.Contacts.RemoveRange(contacts);
         if (opps.Count > 0) db.Opportunities.RemoveRange(opps);
+        if (quoteItems.Count > 0) db.QuoteItems.RemoveRange(quoteItems);
         if (quotes.Count > 0) db.Quotes.RemoveRange(quotes);
+        if (payments.Count > 0) db.ContractPayments.RemoveRange(payments);
         if (contracts.Count > 0) db.Contracts.RemoveRange(contracts);
         if (activities.Count > 0) db.Activities.RemoveRange(activities);
         if (notes.Count > 0) db.EntityNotes.RemoveRange(notes);
@@ -436,6 +473,16 @@ public class CustomerService(IApplicationDbContext db, ICurrentUser user) : ICus
             throw new NotFoundException("nhân viên", id);
         return ownerId;
     }
+
+    private static string ActivityTypeVi(ActivityType type) => type switch
+    {
+        ActivityType.Call => "Gọi điện",
+        ActivityType.Email => "Email",
+        ActivityType.Meeting => "Họp",
+        ActivityType.Visit => "Thăm khách",
+        ActivityType.Task => "Công việc",
+        _ => type.ToString()
+    };
 
     private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 

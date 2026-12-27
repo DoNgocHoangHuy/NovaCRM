@@ -68,6 +68,8 @@ export default function Contracts() {
   const [payForm, setPayForm] = useState<PaymentForm | null>(null)
   const [paySaving, setPaySaving] = useState(false)
   const [markPayTarget, setMarkPayTarget] = useState<MarkPayTarget | null>(null)
+  const [markPayBusy, setMarkPayBusy] = useState(false)
+  const [quickBusy, setQuickBusy] = useState(false)
 
   const customerOpps = useApi<Paged<Opportunity> | null>(
     (signal) => (form?.customerId ? api<Paged<Opportunity>>('/api/opportunities', { query: { customerId: form.customerId, pageSize: 100 }, signal }) : Promise.resolve(null)),
@@ -223,32 +225,36 @@ export default function Contracts() {
   }
 
   async function applyQuickSchedule(firstPct: number) {
-    if (!detail || detail.value <= 0) return
+    if (!detail || detail.value <= 0 || quickBusy) return
+    setQuickBusy(true)
     const firstAmt = Math.round(detail.value * firstPct / 100)
     const secondAmt = detail.value - firstAmt
     const now = new Date()
-    const due1 = new Date(now.getTime() + 7 * 86400_000)
-    const due2 = new Date(now.getTime() + 45 * 86400_000)
+    const due1 = toDateOnlyIso(toDateInput(new Date(now.getTime() + 7 * 86400_000)))
+    const due2 = toDateOnlyIso(toDateInput(new Date(now.getTime() + 45 * 86400_000)))
     try {
       await api(`/api/contracts/${detail.id}/payments`, {
         method: 'POST',
-        body: { title: `Đợt 1 - Đặt cọc ${firstPct}%`, amount: firstAmt, dueDate: due1.toISOString() },
+        body: { title: `Đợt 1 - Đặt cọc ${firstPct}%`, amount: firstAmt, dueDate: due1 },
       })
       await api(`/api/contracts/${detail.id}/payments`, {
         method: 'POST',
-        body: { title: `Đợt 2 - Nghiệm thu ${100 - firstPct}%`, amount: secondAmt, dueDate: due2.toISOString() },
+        body: { title: `Đợt 2 - Nghiệm thu ${100 - firstPct}%`, amount: secondAmt, dueDate: due2 },
       })
       toast.success(`Đã tạo nhanh lịch thanh toán ${firstPct}/${100 - firstPct}.`)
-      await openDetail(detail.id, 'payments')
-      list.reload()
     } catch (err) {
       toast.error(errorMessage(err))
+    } finally {
+      await openDetail(detail.id, 'payments')
+      list.reload()
+      setQuickBusy(false)
     }
   }
 
   async function submitMarkPaid(e: FormEvent) {
     e.preventDefault()
-    if (!detail || !markPayTarget) return
+    if (!detail || !markPayTarget || markPayBusy) return
+    setMarkPayBusy(true)
     try {
       await api(`/api/contracts/${detail.id}/payments/${markPayTarget.payment.id}/pay`, {
         method: 'PATCH',
@@ -264,6 +270,8 @@ export default function Contracts() {
       list.reload()
     } catch (err) {
       toast.error(errorMessage(err))
+    } finally {
+      setMarkPayBusy(false)
     }
   }
 
@@ -405,6 +413,7 @@ export default function Contracts() {
       {markPayTarget && (
         <MarkPaymentPaidModal
           target={markPayTarget}
+          busy={markPayBusy}
           onChange={setMarkPayTarget}
           onSubmit={(e) => void submitMarkPaid(e)}
           onClose={() => setMarkPayTarget(null)}

@@ -7,7 +7,7 @@
   box-shadow: var(--shadow);
 }
 [data-theme='dark'] .card {
-  box-shadow: inset 0 1px 0 rgba(239, 233, 222, 0.04);
+  box-shadow: inset 0 1px 0 rgba(241, 245, 249, 0.05);
 }
 .card-head {
   display: flex;
@@ -37,7 +37,7 @@
 
 .table-wrap { padding: 0; overflow: hidden; }
 .table-scroll { overflow: auto; max-height: calc(100vh - 280px); }
-.items-box .table-scroll { max-height: none; }
+.items-box .table-scroll, .table-scroll.cal-scroll { max-height: none; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; }
 th {
   position: sticky;
@@ -75,11 +75,23 @@ tr.clickable { cursor: pointer; }
   border-radius: 50%;
   display: inline-grid;
   place-items: center;
-  font-weight: 500;
+  font-weight: 600;
   flex-shrink: 0;
   border: 1px solid var(--line);
 }
 .avatar-img { object-fit: cover; border: 1px solid var(--line); }
+.avatar-tone-0 { background: #ccfbf1; color: #115e59; }
+.avatar-tone-1 { background: #dbeafe; color: #1e40af; }
+.avatar-tone-2 { background: #dcfce7; color: #166534; }
+.avatar-tone-3 { background: #ffedd5; color: #9a3412; }
+.avatar-tone-4 { background: #ede9fe; color: #5b21b6; }
+.avatar-tone-5 { background: #fce7f3; color: #9d174d; }
+[data-theme='dark'] .avatar-tone-0 { background: rgba(20, 184, 166, 0.22); color: #5eead4; }
+[data-theme='dark'] .avatar-tone-1 { background: rgba(96, 165, 250, 0.22); color: #93c5fd; }
+[data-theme='dark'] .avatar-tone-2 { background: rgba(74, 222, 128, 0.22); color: #86efac; }
+[data-theme='dark'] .avatar-tone-3 { background: rgba(251, 146, 60, 0.22); color: #fdba74; }
+[data-theme='dark'] .avatar-tone-4 { background: rgba(167, 139, 250, 0.22); color: #c4b5fd; }
+[data-theme='dark'] .avatar-tone-5 { background: rgba(244, 114, 182, 0.22); color: #f9a8d4; }
 
 .code {
   font-family: var(--font-mono);
@@ -98,11 +110,12 @@ td.code {
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--line);
-  padding: 10px 8px;
+  padding: 11px 12px;
   color: var(--text-soft);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
 }
+td.code:first-child { padding-left: 16px; }
 tbody tr:last-child td.code { border-bottom: 0; }
 
 .pagination {

@@ -1,4 +1,3 @@
-using System.Linq.Expressions;
 using NovaCRM.Application.Common;
 using NovaCRM.Application.Common.Interfaces;
 using NovaCRM.Domain.Common;
@@ -39,8 +38,14 @@ public class ActivityService(IApplicationDbContext db, ICurrentUser user) : IAct
         if (query.CustomerId is { } cid) q = q.Where(a => a.CustomerId == cid);
         if (query.OpportunityId is { } oid) q = q.Where(a => a.OpportunityId == oid);
         if (query.AssignedToId is { } aid && user.CanViewAll) q = q.Where(a => a.AssignedToId == aid);
-        if (query.From is { } fromDate) q = q.Where(a => a.DueDate >= fromDate);
-        if (query.To is { } toDate) q = q.Where(a => a.DueDate <= toDate);
+        if (query.From is { } fromDate) q = q.Where(a => a.DueDate >= BusinessTime.NormalizeToUtc(fromDate));
+        if (query.To is { } toDate)
+        {
+            var normalizedTo = toDate.TimeOfDay == TimeSpan.Zero && toDate.Kind == DateTimeKind.Unspecified
+                ? BusinessTime.StartOfDayUtc(DateOnly.FromDateTime(toDate)).AddDays(1).AddTicks(-1)
+                : BusinessTime.NormalizeToUtc(toDate);
+            q = q.Where(a => a.DueDate <= normalizedTo);
+        }
         if (query.OverdueOnly == true) q = q.Where(a => a.Status == ActivityStatus.Planned && a.DueDate < now);
 
         var ordered = (query.SortBy?.ToLowerInvariant()) switch
@@ -63,8 +68,13 @@ public class ActivityService(IApplicationDbContext db, ICurrentUser user) : IAct
         if (toDate < fromDate) throw new DomainException("Khoảng thời gian không hợp lệ.");
         if ((toDate - fromDate).TotalDays > 93) throw new DomainException("Chỉ xem lịch tối đa 93 ngày một lần.");
 
+        var normalizedFrom = BusinessTime.NormalizeToUtc(fromDate);
+        var normalizedTo = toDate.TimeOfDay == TimeSpan.Zero && toDate.Kind == DateTimeKind.Unspecified
+            ? BusinessTime.StartOfDayUtc(DateOnly.FromDateTime(toDate)).AddDays(1).AddTicks(-1)
+            : BusinessTime.NormalizeToUtc(toDate);
+
         var now = DateTime.UtcNow;
-        var q = Visible().Where(a => a.DueDate >= fromDate && a.DueDate <= toDate && a.Status != ActivityStatus.Cancelled);
+        var q = Visible().Where(a => a.DueDate >= normalizedFrom && a.DueDate <= normalizedTo && a.Status != ActivityStatus.Cancelled);
         if (assignedToId is { } aid && user.CanViewAll) q = q.Where(a => a.AssignedToId == aid);
 
         var items = await q.Include(a => a.Customer).Include(a => a.AssignedTo).OrderBy(a => a.DueDate).ToListAsync(ct);
@@ -116,6 +126,8 @@ public class ActivityService(IApplicationDbContext db, ICurrentUser user) : IAct
             ?? throw new NotFoundException("hoạt động", id);
         if (activity.Status == ActivityStatus.Cancelled)
             throw new DomainException("Hoạt động đã bị huỷ.");
+        if (activity.Status == ActivityStatus.Completed)
+            return await GetByIdAsync(id, ct);
 
         activity.Complete();
         await db.SaveChangesAsync(ct);
@@ -184,9 +196,16 @@ public class ActivityService(IApplicationDbContext db, ICurrentUser user) : IAct
             !await db.Customers.AnyAsync(c => c.Id == cid && (all || c.OwnerId == emp), ct))
             throw new NotFoundException("khách hàng", cid);
 
-        if (r.OpportunityId is { } oid &&
-            !await db.Opportunities.AnyAsync(o => o.Id == oid && (all || o.OwnerId == emp), ct))
-            throw new NotFoundException("cơ hội", oid);
+        if (r.OpportunityId is { } oid)
+        {
+            var opp = await db.Opportunities
+                .Where(o => o.Id == oid && (all || o.OwnerId == emp))
+                .Select(o => new { o.CustomerId })
+                .FirstOrDefaultAsync(ct)
+                ?? throw new NotFoundException("cơ hội", oid);
+            if (r.CustomerId is { } expectedCid && opp.CustomerId != expectedCid)
+                throw new DomainException("Cơ hội bán hàng không thuộc khách hàng đã chọn.");
+        }
     }
 
     private async Task<Guid?> ResolveAssigneeAsync(Guid? requested, Guid? current, CancellationToken ct)
@@ -204,7 +223,7 @@ public class ActivityService(IApplicationDbContext db, ICurrentUser user) : IAct
         a.Type = r.Type;
         a.Subject = r.Subject.Trim();
         a.Description = string.IsNullOrWhiteSpace(r.Description) ? null : r.Description.Trim();
-        a.DueDate = r.DueDate;
+        a.DueDate = BusinessTime.NormalizeToUtc(r.DueDate);
         a.Priority = r.Priority;
         a.CustomerId = r.CustomerId;
         a.OpportunityId = r.OpportunityId;

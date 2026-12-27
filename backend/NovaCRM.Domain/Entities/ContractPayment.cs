@@ -22,6 +22,8 @@ public class ContractPayment : BaseEntity
     {
         if (Status == PaymentStatus.Cancelled)
             throw new DomainException("Đợt thanh toán đã bị huỷ, không thể đánh dấu đã thu.");
+        if (Status == PaymentStatus.Paid)
+            throw new DomainException("Đợt thanh toán này đã được ghi nhận thu tiền trước đó.");
         Status = PaymentStatus.Paid;
         PaidDate = paidDate ?? DateTime.UtcNow;
         if (!string.IsNullOrWhiteSpace(paymentMethod)) PaymentMethod = paymentMethod.Trim();

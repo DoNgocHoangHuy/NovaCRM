@@ -38,6 +38,12 @@ export function ContractDetailModal({
   const paidPercent = detail.value > 0
     ? Math.min(100, Math.round(((detail.paidAmount ?? 0) / detail.value) * 100))
     : 0
+  const isClosed = detail.status === 'Completed' || detail.status === 'Terminated'
+  const canMarkPaid = detail.status === 'Active' || detail.status === 'PendingSignature'
+  const scheduledAmount = (detail.payments ?? [])
+    .filter((p) => p.status !== 'Cancelled')
+    .reduce((sum, p) => sum + p.amount, 0)
+  const unscheduledAmount = Math.max(0, Math.round(detail.value - scheduledAmount))
 
   return (
     <Modal wide title={`Hợp đồng ${detail.code}`} subtitle={detail.customerName} onClose={onClose}>
@@ -128,27 +134,31 @@ export function ContractDetailModal({
 
           <div className="section-head" style={{ marginTop: 4 }}>
             <h4><Icon name="creditCard" size={15} /> Các đợt thanh toán</h4>
-            <div className="inline-actions">
-              {(detail.payments?.length ?? 0) === 0 && detail.value > 0 && (
-                <>
-                  <button type="button" className="btn small" onClick={() => onApplyQuickSchedule(30)}>Chia nhanh 30/70</button>
-                  <button type="button" className="btn small" onClick={() => onApplyQuickSchedule(50)}>Chia nhanh 50/50</button>
-                </>
-              )}
-              <button
-                type="button"
-                className="btn small primary"
-                onClick={() => onOpenAddPayment({
-                  title: '',
-                  amount: String(detail.remainingAmount ?? detail.value),
-                  dueDate: toDateInput(new Date(Date.now() + 14 * 86400_000)),
-                  invoiceNumber: '',
-                  notes: '',
-                })}
-              >
-                <Icon name="plus" size={14} /> Thêm đợt thu
-              </button>
-            </div>
+            {!isClosed && (
+              <div className="inline-actions">
+                {(detail.payments?.length ?? 0) === 0 && detail.value > 0 && (
+                  <>
+                    <button type="button" className="btn small" onClick={() => onApplyQuickSchedule(30)}>Chia nhanh 30/70</button>
+                    <button type="button" className="btn small" onClick={() => onApplyQuickSchedule(50)}>Chia nhanh 50/50</button>
+                  </>
+                )}
+                {unscheduledAmount > 0 && (
+                  <button
+                    type="button"
+                    className="btn small primary"
+                    onClick={() => onOpenAddPayment({
+                      title: '',
+                      amount: String(unscheduledAmount),
+                      dueDate: toDateInput(new Date(Date.now() + 14 * 86400_000)),
+                      invoiceNumber: '',
+                      notes: '',
+                    })}
+                  >
+                    <Icon name="plus" size={14} /> Thêm đợt thu
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {detail.payments?.length ? (
@@ -171,20 +181,22 @@ export function ContractDetailModal({
                     <td className="right nowrap"><strong>{money(p.amount)}</strong></td>
                     <td><Badge value={p.status} label={paymentStatusLabel[p.status]} /></td>
                     <td className="right nowrap">
-                      {p.status !== 'Paid' && p.status !== 'Cancelled' && (
+                      {!isClosed && p.status !== 'Paid' && p.status !== 'Cancelled' && (
                         <>
-                          <button
-                            type="button"
-                            className="btn small primary"
-                            onClick={() => onOpenMarkPaid({
-                              payment: p,
-                              paidDate: toDateInput(new Date()),
-                              paymentMethod: 'Chuyển khoản',
-                              invoiceNumber: p.invoiceNumber ?? '',
-                            })}
-                          >
-                            Đã thu
-                          </button>{' '}
+                          {canMarkPaid && (
+                            <button
+                              type="button"
+                              className="btn small primary"
+                              onClick={() => onOpenMarkPaid({
+                                payment: p,
+                                paidDate: toDateInput(new Date()),
+                                paymentMethod: 'Chuyển khoản',
+                                invoiceNumber: p.invoiceNumber ?? '',
+                              })}
+                            >
+                              Đã thu
+                            </button>
+                          )}{' '}
                           <button type="button" className="btn small danger" onClick={() => onDeletePayment(p)}>Xoá</button>
                         </>
                       )}

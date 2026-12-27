@@ -1,4 +1,5 @@
 using NovaCRM.Application.Features.Attachments;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace NovaCRM.API.Controllers;
@@ -30,7 +31,7 @@ public class AttachmentsController(IAttachmentService service) : ControllerBase
     }
 
     [HttpPost("avatar")]
-    [RequestSizeLimit(5_000_000)]
+    [RequestSizeLimit(5_500_000)]
     public async Task<ActionResult<object>> UploadMyAvatar(IFormFile file, CancellationToken ct)
     {
         if (file is null || file.Length == 0)
@@ -41,10 +42,22 @@ public class AttachmentsController(IAttachmentService service) : ControllerBase
         return Ok(new { avatarUrl = url });
     }
 
+    /// <summary>Phục vụ ảnh đại diện nhân viên cho thẻ &lt;img&gt; (chỉ trả tệp Category=Avatar định dạng ảnh).</summary>
+    [HttpGet("avatars/{id:guid}")]
+    [AllowAnonymous]
+    [ResponseCache(Duration = 3600, Location = ResponseCacheLocation.Any)]
+    public async Task<IActionResult> GetAvatar(Guid id, CancellationToken ct)
+    {
+        var result = await service.DownloadAvatarAsync(id, ct);
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return File(result.Stream, result.ContentType);
+    }
+
     [HttpGet("{id:guid}/download")]
     public async Task<IActionResult> Download(Guid id, CancellationToken ct)
     {
         var result = await service.DownloadAsync(id, ct);
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
         return File(result.Stream, result.ContentType, result.FileName);
     }
 

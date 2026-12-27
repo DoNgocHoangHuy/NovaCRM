@@ -243,3 +243,15 @@
 }
 .cal-event.done { background: var(--green-soft); color: var(--green); text-decoration: line-through; }
 .cal-event.overdue { background: var(--red-soft); color: var(--red); }
+.cal-more {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  text-align: left;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--primary);
+  font-weight: 500;
+  cursor: pointer;
+}
+.cal-more:hover { text-decoration: underline; }

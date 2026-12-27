@@ -52,6 +52,10 @@ export default function Customers() {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [bulkStatus, setBulkStatus] = useState<CustomerStatus>('Prospect')
 
+  useEffect(() => {
+    setSelectedIds([])
+  }, [page, search, status, typeFilter, sourceFilter, ownerFilter])
+
   function updateParam(patch: Record<string, string | null>) {
     const next = new URLSearchParams(params)
     for (const [k, v] of Object.entries(patch)) {
@@ -171,8 +175,12 @@ export default function Customers() {
       setEditing(null)
       toast.success(editing.id ? 'Đã cập nhật khách hàng.' : 'Đã thêm khách hàng mới.')
       list.reload()
-      await loadOverview(saved.id)
-      setDetailTab('info')
+      try {
+        await loadOverview(saved.id)
+        setDetailTab('info')
+      } catch (ovErr) {
+        toast.error(errorMessage(ovErr))
+      }
     } catch (err) {
       setFormError(errorMessage(err))
     } finally {
@@ -206,7 +214,11 @@ export default function Customers() {
         method: 'POST',
         body: { ids: selectedIds, status: bulkStatus },
       })
-      toast.success(`Đã cập nhật trạng thái cho ${res.affected} khách hàng.`)
+      if (res.affected > 0) {
+        toast.success(`Đã cập nhật trạng thái cho ${res.affected} khách hàng${res.skipped > 0 ? ` (bỏ qua ${res.skipped})` : ''}.`)
+      } else {
+        toast.error(res.errors[0] ?? 'Không có khách hàng nào được cập nhật.')
+      }
       setSelectedIds([])
       list.reload()
     } catch (err) {
@@ -227,7 +239,11 @@ export default function Customers() {
         method: 'POST',
         body: { ids: selectedIds },
       })
-      toast.success(`Đã xoá ${res.affected} khách hàng${res.skipped > 0 ? ` (bỏ qua ${res.skipped} do có HĐ hiệu lực)` : ''}.`)
+      if (res.affected > 0) {
+        toast.success(`Đã xoá ${res.affected} khách hàng${res.skipped > 0 ? ` (bỏ qua ${res.skipped} do có HĐ hiệu lực)` : ''}.`)
+      } else {
+        toast.error(res.errors[0] ?? 'Không thể xoá các khách hàng đã chọn.')
+      }
       setSelectedIds([])
       list.reload()
     } catch (err) {
@@ -406,6 +422,7 @@ export default function Customers() {
                   <td onClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
+                      aria-label={`Chọn khách hàng ${c.name}`}
                       checked={selectedIds.includes(c.id)}
                       onChange={(e) => setSelectedIds((prev) => e.target.checked ? [...prev, c.id] : prev.filter((x) => x !== c.id))}
                     />

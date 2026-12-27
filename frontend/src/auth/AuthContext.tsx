@@ -50,6 +50,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         session.setUser(me)
         setUser(me)
       },
+      applySession(res: AuthResponse) {
+        session.set(res)
+        setUser(res.user)
+      },
     }),
     [user, initializing],
   )

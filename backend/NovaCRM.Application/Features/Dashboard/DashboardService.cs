@@ -27,7 +27,7 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser user) : IDa
         var opps = db.Opportunities.Where(o => all || o.OwnerId == emp);
         var activities = db.Activities.Where(a => all || a.AssignedToId == emp);
         var contracts = db.Contracts.Where(c => all || c.Customer.OwnerId == emp);
-        var targets = db.SalesTargets.Where(t => all || t.EmployeeId == emp);
+        var targets = db.SalesTargets.Where(t => t.Employee.IsActive && (all || t.EmployeeId == emp));
 
         var openOpps = opps.Where(o => o.Stage != OpportunityStage.Won && o.Stage != OpportunityStage.Lost);
         var wonOpps = opps.Where(o => o.Stage == OpportunityStage.Won);

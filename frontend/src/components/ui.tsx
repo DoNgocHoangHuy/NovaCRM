@@ -4,18 +4,36 @@ import { apiBaseUrl } from '../api/client'
 import { toneOf } from '../labels'
 import { Icon } from './icons'
 
+const modalCloseStack: Array<() => void> = []
+let savedBodyOverflow: string | null = null
+
 /** Form nổi: "drawer" trượt từ bên phải (form dài), "dialog" ở giữa màn hình (form ngắn). */
 export function Modal({ title, subtitle, onClose, children, variant = 'drawer', wide = false }: {
   title: string; subtitle?: string; onClose: () => void; children: ReactNode; variant?: 'drawer' | 'dialog'; wide?: boolean
 }) {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const closeFn = () => onClose()
+    if (modalCloseStack.length === 0) {
+      savedBodyOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+    }
+    modalCloseStack.push(closeFn)
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && modalCloseStack[modalCloseStack.length - 1] === closeFn) {
+        e.preventDefault()
+        closeFn()
+      }
+    }
     window.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = prev
+      const idx = modalCloseStack.lastIndexOf(closeFn)
+      if (idx >= 0) modalCloseStack.splice(idx, 1)
+      if (modalCloseStack.length === 0 && savedBodyOverflow !== null) {
+        document.body.style.overflow = savedBodyOverflow
+        savedBodyOverflow = null
+      }
     }
   }, [onClose])
 
@@ -48,10 +66,10 @@ export function Badge({ value, label }: { value: string; label: string }) {
   return <span className={`badge ${toneOf(value)}`}>{label}</span>
 }
 
-const palette = ['#0f766e', '#475569', '#1d4ed8', '#c2410c', '#15803d', '#6d28d9']
-
 export function Avatar({ name, size = 32, avatarUrl }: { name: string; size?: number; avatarUrl?: string | null }) {
-  const [imgErr, setImgErr] = useState(false)
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const imgErr = Boolean(avatarUrl && failedUrl === avatarUrl)
+
   if (avatarUrl && !imgErr) {
     const src = avatarUrl.startsWith('http') ? avatarUrl : new URL(avatarUrl, apiBaseUrl()).toString()
     return (
@@ -60,16 +78,16 @@ export function Avatar({ name, size = 32, avatarUrl }: { name: string; size?: nu
         alt={name}
         className="avatar avatar-img"
         style={{ width: size, height: size }}
-        onError={() => setImgErr(true)}
+        onError={() => setFailedUrl(avatarUrl)}
       />
     )
   }
   const words = name.trim().split(/\s+/)
   const first = words.length > 1 ? words[words.length - 2].charAt(0) : ''
   const initials = (first + words[words.length - 1].charAt(0)).toUpperCase()
-  const color = palette[[...name].reduce((s, c) => s + c.charCodeAt(0), 0) % palette.length]
+  const toneIdx = [...name].reduce((s, c) => s + c.charCodeAt(0), 0) % 6
   return (
-    <span className="avatar" style={{ width: size, height: size, background: `${color}14`, color, fontSize: Math.round(size * 0.36) }}>
+    <span className={`avatar avatar-tone-${toneIdx}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.36) }}>
       {initials}
     </span>
   )
@@ -107,7 +125,7 @@ export function SortableTh({ label, field, sortBy, sortDir, onSort, className }:
 }) {
   const active = sortBy === field
   return (
-    <th className={className}>
+    <th className={className} aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button type="button" className={`sort-th${active ? ' active' : ''}`} onClick={() => onSort(field)}>
         <span>{label}</span>
         {active && <Icon name={sortDir === 'asc' ? 'arrowUp' : 'arrowDown'} size={13} />}

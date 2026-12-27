@@ -16,6 +16,7 @@ public class DatabaseSeeder(
     RoleManager<IdentityRole> roleManager,
     UserManager<ApplicationUser> userManager,
     IAuthService auth,
+    CrmSettings settings,
     IConfiguration config,
     ILogger<DatabaseSeeder> logger)
 {
@@ -214,10 +215,10 @@ public class DatabaseSeeder(
         }
 
         await db.SaveChangesAsync(ct);
-        logger.LogInformation("Đã nạp dữ liệu demo. Tài khoản demo: manager@/sales1@/sales2@/sales3@novacrm.local, mật khẩu {Password}", demoPassword);
+        logger.LogInformation("Đã nạp dữ liệu demo cho tài khoản manager@/sales1@/sales2@/sales3@novacrm.local.");
     }
 
-    /// <summary>Nạp báo giá &amp; hợp đồng mẫu nếu chưa có, để các màn hình Báo giá / Hợp đồng / Dashboard có dữ liệu ngay.</summary>
+    /// <summary>Nạp báo giá, hợp đồng, đợt thanh toán và ghi chú mẫu nếu chưa có.</summary>
     private async Task SeedDemoQuotesAndContractsAsync(CancellationToken ct)
     {
         if (await db.Quotes.AnyAsync(ct) || await db.Contracts.AnyAsync(ct)) return;
@@ -226,13 +227,17 @@ public class DatabaseSeeder(
         var products = await db.Products.Where(p => p.IsActive).ToListAsync(ct);
         if (customers.Count == 0 || products.Count == 0) return;
 
+        var manager = await db.Employees.FirstOrDefaultAsync(e => e.Email == "manager@novacrm.local", ct);
+        var sales1 = await db.Employees.FirstOrDefaultAsync(e => e.Email == "sales1@novacrm.local", ct);
         var opps = await db.Opportunities.ToListAsync(ct);
         var now = DateTime.UtcNow;
+        var todayStart = BusinessTime.TodayStartUtc();
         var rnd = new Random(2027);
 
         QuoteStatus[] quoteStatuses =
         [
             QuoteStatus.Draft, QuoteStatus.Draft,
+            QuoteStatus.PendingApproval, QuoteStatus.PendingApproval,
             QuoteStatus.Sent, QuoteStatus.Sent, QuoteStatus.Sent,
             QuoteStatus.Accepted, QuoteStatus.Accepted, QuoteStatus.Accepted, QuoteStatus.Accepted,
             QuoteStatus.Rejected, QuoteStatus.Expired, QuoteStatus.Accepted
@@ -245,17 +250,21 @@ public class DatabaseSeeder(
             var opp = opps.FirstOrDefault(o => o.CustomerId == customer.Id);
             var issue = now.AddDays(-rnd.Next(2, 60));
             var status = quoteStatuses[i];
-            var validUntil = status == QuoteStatus.Expired ? now.AddDays(-rnd.Next(1, 10)) : issue.AddDays(30);
+            var validUntil = status == QuoteStatus.Expired
+                ? todayStart.AddDays(-rnd.Next(2, 10))
+                : todayStart.AddDays(rnd.Next(10, 35));
 
             var lineCount = rnd.Next(1, 4);
             var chosen = products.OrderBy(_ => rnd.Next()).Take(lineCount).ToList();
-            var items = chosen.Select(p => new QuoteItem
+            var items = chosen.Select((p, idx) => new QuoteItem
             {
                 ProductId = p.Id,
                 Description = p.Name,
                 Quantity = rnd.Next(1, 4),
                 UnitPrice = p.UnitPrice,
-                DiscountPercent = rnd.Next(0, 3) * 5
+                DiscountPercent = status == QuoteStatus.PendingApproval && idx == 0
+                    ? rnd.Next(18, 24)
+                    : rnd.Next(0, 3) * 5
             }).ToList();
 
             var quote = new Quote
@@ -267,18 +276,37 @@ public class DatabaseSeeder(
                 IssueDate = issue,
                 ValidUntil = validUntil,
                 TaxPercent = 10,
-                Notes = status == QuoteStatus.Accepted
-                    ? "Khách hàng đã xác nhận điều khoản và giá."
-                    : "Báo giá có hiệu lực 30 ngày kể từ ngày lập.",
+                Notes = status switch
+                {
+                    QuoteStatus.Accepted => "Khách hàng đã xác nhận điều khoản và giá.",
+                    QuoteStatus.PendingApproval => "Đề xuất chiết khấu ưu đãi cho khách hàng ký gói triển khai năm đầu.",
+                    _ => "Báo giá có hiệu lực 30 ngày kể từ ngày lập."
+                },
                 CreatedAt = issue,
                 Items = items
             };
-            quote.ApplyTotals(items);
+            quote.ApplyTotals(items, settings.QuoteApprovalDiscountThreshold, settings.QuoteApprovalAmountThreshold);
+
+            if (status == QuoteStatus.PendingApproval)
+            {
+                quote.RequiresApproval = true;
+                quote.ApprovalStatus = QuoteApprovalStatus.Pending;
+            }
+            else if (quote.RequiresApproval && status is QuoteStatus.Sent or QuoteStatus.Accepted or QuoteStatus.Rejected)
+            {
+                quote.ApprovalStatus = QuoteApprovalStatus.Approved;
+                quote.ApprovedById = manager?.UserId;
+                quote.ApprovedByName = manager?.FullName ?? "Trần Quản Lý";
+                quote.ApprovedAt = issue.AddHours(4);
+                quote.ApprovalNote = "Đã duyệt theo chính sách khách hàng doanh nghiệp.";
+            }
+
             quotes.Add(quote);
         }
         db.Quotes.AddRange(quotes);
 
         // Hợp đồng: một phần tạo từ báo giá Accepted, một phần tạo trực tiếp
+        var contracts = new List<Contract>();
         var acceptedQuotes = quotes.Where(q => q.Status == QuoteStatus.Accepted).Take(4).ToList();
         ContractStatus[] fromQuoteStatuses =
         [
@@ -290,11 +318,11 @@ public class DatabaseSeeder(
             var q = acceptedQuotes[i];
             var c = customers.First(x => x.Id == q.CustomerId);
             var st = fromQuoteStatuses[i];
-            var start = now.AddDays(-rnd.Next(15, 180));
+            var start = todayStart.AddDays(-rnd.Next(15, 120));
             // Cho 1 hợp đồng Active sắp hết hạn trong ~20 ngày để test bộ lọc sắp hết hạn
-            var end = i == 0 ? now.AddDays(20) : start.AddYears(1);
+            var end = i == 0 ? todayStart.AddDays(20) : start.AddYears(1);
 
-            db.Contracts.Add(new Contract
+            contracts.Add(new Contract
             {
                 Code = CodeGenerator.New("HD"),
                 Title = $"Hợp đồng triển khai - {c.Name}",
@@ -306,7 +334,7 @@ public class DatabaseSeeder(
                 StartDate = start,
                 EndDate = end,
                 SignedDate = st is ContractStatus.Active or ContractStatus.Completed ? start.AddDays(-2) : null,
-                PaymentTerms = "Thanh toán 50% khi ký, 50% khi nghiệm thu.",
+                PaymentTerms = "Thanh toán 30% đặt cọc khi ký, 70% khi nghiệm thu.",
                 Notes = "Tạo từ báo giá đã được duyệt.",
                 CreatedAt = start
             });
@@ -321,8 +349,8 @@ public class DatabaseSeeder(
         {
             var c = customers[(i + 6) % customers.Count];
             var st = extraStatuses[i];
-            var start = now.AddDays(-rnd.Next(5, 90));
-            db.Contracts.Add(new Contract
+            var start = todayStart.AddDays(-rnd.Next(5, 90));
+            contracts.Add(new Contract
             {
                 Code = CodeGenerator.New("HD"),
                 Title = $"Hợp đồng dịch vụ bảo trì - {c.Name}",
@@ -330,14 +358,78 @@ public class DatabaseSeeder(
                 Status = st,
                 Value = rnd.Next(32, 245) * 1_000_000m + rnd.Next(1, 19) * 50_000m,
                 StartDate = start,
-                EndDate = i == 2 ? now.AddDays(12) : start.AddMonths(12),
+                EndDate = i == 2 ? todayStart.AddDays(12) : start.AddMonths(12),
                 SignedDate = st is ContractStatus.Active or ContractStatus.Terminated ? start : null,
                 PaymentTerms = "Thanh toán chuyển khoản trong 15 ngày.",
                 CreatedAt = start
             });
         }
+        db.Contracts.AddRange(contracts);
+
+        // Đợt thanh toán mẫu cho các hợp đồng Hiệu lực và Hoàn thành
+        foreach (var con in contracts.Where(x => x.Status is ContractStatus.Active or ContractStatus.Completed))
+        {
+            var deposit = Math.Round(con.Value * 0.3m, 0);
+            var finalAmt = Math.Max(0m, con.Value - deposit);
+            var isCompleted = con.Status == ContractStatus.Completed;
+
+            db.ContractPayments.Add(new ContractPayment
+            {
+                Contract = con,
+                Title = "Đợt 1 - Đặt cọc 30%",
+                Amount = deposit,
+                DueDate = con.StartDate.AddDays(5),
+                PaidDate = con.StartDate.AddDays(3),
+                Status = PaymentStatus.Paid,
+                PaymentMethod = "Chuyển khoản",
+                InvoiceNumber = $"INV-{con.Code}-01"
+            });
+
+            var due2 = isCompleted ? con.StartDate.AddDays(45) : todayStart.AddDays(con.Code.GetHashCode() % 2 == 0 ? 5 : -4);
+            db.ContractPayments.Add(new ContractPayment
+            {
+                Contract = con,
+                Title = "Đợt 2 - Nghiệm thu 70%",
+                Amount = finalAmt,
+                DueDate = due2,
+                PaidDate = isCompleted ? due2.AddDays(-1) : null,
+                Status = isCompleted ? PaymentStatus.Paid : (due2 < todayStart ? PaymentStatus.Overdue : PaymentStatus.Pending),
+                PaymentMethod = isCompleted ? "Chuyển khoản" : null,
+                InvoiceNumber = isCompleted ? $"INV-{con.Code}-02" : null
+            });
+        }
+
+        // Ghi chú nội bộ mẫu (có ghim & @mention) để màn hình 360° có dữ liệu ngay khi demo
+        var authorEmp = sales1 ?? manager;
+        if (authorEmp is not null && customers.Count >= 3)
+        {
+            db.EntityNotes.AddRange(
+                new EntityNote
+                {
+                    EntityType = "Customer",
+                    EntityId = customers[0].Id,
+                    Content = $"Khách hàng ưu tiên triển khai trước quý mới. {(manager is not null ? $"@{manager.FullName}" : "")} xem giúp chính sách thanh toán 2 đợt.",
+                    AuthorUserId = authorEmp.UserId,
+                    AuthorEmployeeId = authorEmp.Id,
+                    AuthorName = authorEmp.FullName,
+                    MentionedEmployeeIds = manager?.Id.ToString(),
+                    IsPinned = true,
+                    CreatedAt = now.AddDays(-2)
+                },
+                new EntityNote
+                {
+                    EntityType = "Customer",
+                    EntityId = customers[1].Id,
+                    Content = "Đã gửi tài liệu kỹ thuật và thống nhất lịch demo trực tiếp với phòng CNTT.",
+                    AuthorUserId = authorEmp.UserId,
+                    AuthorEmployeeId = authorEmp.Id,
+                    AuthorName = authorEmp.FullName,
+                    IsPinned = false,
+                    CreatedAt = now.AddDays(-1)
+                });
+        }
 
         await db.SaveChangesAsync(ct);
-        logger.LogInformation("Đã nạp báo giá và hợp đồng mẫu.");
+        logger.LogInformation("Đã nạp báo giá, hợp đồng, đợt thanh toán và ghi chú mẫu.");
     }
 }

@@ -157,7 +157,8 @@ builder.Services.AddRateLimiter(o =>
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     o.OnRejected = async (ctx, ct) =>
     {
-        ctx.HttpContext.Response.ContentType = "application/problem+json";
+        ctx.HttpContext.Response.Headers.RetryAfter = "60";
+        ctx.HttpContext.Response.ContentType = "application/problem+json; charset=utf-8";
         await ctx.HttpContext.Response.WriteAsJsonAsync(new
         {
             status = 429,
@@ -242,13 +243,16 @@ if (enableDocs)
         <head><meta charset="utf-8" /><title>NovaCRM API Docs</title></head>
         <body>
           <script id="api-reference" data-url="/openapi/v1.json"></script>
-          <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+          <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.25.128"></script>
         </body>
         </html>
         """, "text/html; charset=utf-8")).AllowAnonymous();
 }
 
-app.UseHttpsRedirection();
+var hasHttpsEndpoint = !string.IsNullOrWhiteSpace(builder.Configuration["ASPNETCORE_HTTPS_PORTS"])
+    || (builder.Configuration["ASPNETCORE_URLS"]?.Contains("https://", StringComparison.OrdinalIgnoreCase) ?? false);
+if (hasHttpsEndpoint)
+    app.UseHttpsRedirection();
 app.UseCors();
 app.UseRateLimiter();
 app.UseAuthentication();

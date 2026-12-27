@@ -49,6 +49,14 @@ public class QuotesController(IQuoteService service) : ControllerBase
     public async Task<ActionResult<QuoteDetail>> RejectApproval(Guid id, QuoteApprovalDecisionRequest request, CancellationToken ct) =>
         Ok(await service.RejectApprovalAsync(id, request, ct));
 
+    /// <summary>Nhân bản báo giá thành bản Nháp mới để chỉnh sửa và gửi lại.</summary>
+    [HttpPost("{id:guid}/clone")]
+    public async Task<ActionResult<QuoteDetail>> Clone(Guid id, CancellationToken ct)
+    {
+        var result = await service.CloneAsync(id, ct);
+        return CreatedAtAction(nameof(GetById), new { id = result.Id }, result);
+    }
+
     /// <summary>Gửi trực tiếp báo giá qua email cho khách hàng.</summary>
     [HttpPost("{id:guid}/send-email")]
     public async Task<IActionResult> SendEmail(Guid id, SendQuoteEmailRequest request, CancellationToken ct)

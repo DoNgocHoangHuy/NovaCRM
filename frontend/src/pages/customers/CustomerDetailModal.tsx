@@ -6,7 +6,7 @@ import { Badge, Modal } from '../../components/ui'
 import { date, dateTime, money } from '../../format'
 import {
   activityStatusLabel, activityTypeLabel, contractStatusLabel, customerStatusLabel,
-  customerTypeLabel, quoteStatusLabel, sourceLabel, stageLabel,
+  customerTypeLabel, localizeLabel, quoteStatusLabel, sourceLabel, stageLabel,
 } from '../../labels'
 
 export type CustomerDetailTab =
@@ -112,7 +112,7 @@ export function CustomerDetailModal({
                 <div className="timeline-head">
                   <strong>{ev.title}</strong>
                   <div className="inline-actions">
-                    {ev.badge && <Badge value={ev.badge} label={ev.badge} />}
+                    {ev.badge && <Badge value={ev.badge} label={localizeLabel(ev.badge)} />}
                     <span className="muted" style={{ fontSize: 12 }}>{dateTime(ev.timestamp)}</span>
                   </div>
                 </div>
@@ -237,7 +237,7 @@ export function CustomerDetailModal({
               <div className="list-row" key={a.id} style={{ cursor: 'pointer' }} onClick={() => onNavigate(`/activities?open=${a.id}`)}>
                 <div>
                   <strong>{a.subject}</strong>
-                  <div className="muted">{activityTypeLabel[a.type]} · <span className={a.isOverdue ? 'down' : ''}>{dateTime(a.dueDate)}</span></div>
+                  <div className="muted">{activityTypeLabel[a.type]}, <span className={a.isOverdue ? 'down' : ''}>{dateTime(a.dueDate)}</span></div>
                 </div>
                 <Badge value={a.status} label={activityStatusLabel[a.status]} />
               </div>

@@ -4,8 +4,9 @@ import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, T
 import { api, errorMessage } from '../api/client'
 import type { EmployeeKpi, MonthlyKpi } from '../api/types'
 import { useAuth } from '../auth/useAuth'
-import { ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui'
-import { compact, money } from '../format'
+import { EmptyState, ErrorBox, Field, Loading, Modal, PageHeader, TableSkeleton } from '../components/ui'
+import { useToast } from '../components/useToast'
+import { compact, money, percent } from '../format'
 import { useApi } from '../hooks'
 
 const currentMonth = () => {
@@ -15,10 +16,20 @@ const currentMonth = () => {
 
 export default function Kpi() {
   const { isManager } = useAuth()
-  const [period, setPeriod] = useState(currentMonth())
-  const [year, month] = period.split('-').map(Number)
+  const toast = useToast()
+  const [initialYM] = useState(() => {
+    const d = new Date()
+    return { year: d.getFullYear(), month: d.getMonth() + 1 }
+  })
+  const [period, setPeriod] = useState(currentMonth)
+  const [rawY, rawM] = period.split('-').map(Number)
+  const year = Number.isFinite(rawY) && rawY >= 2000 && rawY <= 2100 ? rawY : initialYM.year
+  const month = Number.isFinite(rawM) && rawM >= 1 && rawM <= 12 ? rawM : initialYM.month
 
-  const list = useApi(() => api<EmployeeKpi[]>('/api/kpi/monthly', { query: { year, month } }), [period])
+  const list = useApi(
+    (signal) => api<EmployeeKpi[]>('/api/kpi/monthly', { query: { year, month }, signal }),
+    [year, month],
+  )
 
   const [target, setTarget] = useState<{ employeeId: string; name: string; amount: string } | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
@@ -26,7 +37,7 @@ export default function Kpi() {
 
   const [yearly, setYearly] = useState<{ employeeId: string; name: string; year: number } | null>(null)
   const yearData = useApi<MonthlyKpi[] | null>(
-    () => (yearly ? api<MonthlyKpi[]>(`/api/kpi/employees/${yearly.employeeId}`, { query: { year: yearly.year } }) : Promise.resolve(null)),
+    (signal) => (yearly ? api<MonthlyKpi[]>(`/api/kpi/employees/${yearly.employeeId}`, { query: { year: yearly.year }, signal }) : Promise.resolve(null)),
     [yearly?.employeeId, yearly?.year],
   )
 
@@ -40,6 +51,7 @@ export default function Kpi() {
         method: 'PUT',
         body: { employeeId: target.employeeId, year, month, targetAmount: Number(target.amount) || 0 },
       })
+      toast.success(`Đã lưu chỉ tiêu tháng ${month}/${year} cho ${target.name}.`)
       setTarget(null)
       list.reload()
     } catch (err) {
@@ -56,15 +68,21 @@ export default function Kpi() {
   return (
     <>
       <PageHeader title="KPI nhân viên kinh doanh" subtitle="Doanh thu thực tế so với chỉ tiêu tháng; bấm vào dòng để xem biểu đồ 12 tháng">
-        <input type="month" value={period} onChange={(e) => e.target.value && setPeriod(e.target.value)} style={{ width: 'auto' }} />
+        <input
+          type="month"
+          aria-label="Chọn tháng KPI"
+          value={period}
+          onChange={(e) => e.target.value && setPeriod(e.target.value)}
+          style={{ width: 'auto' }}
+        />
       </PageHeader>
 
       {list.error && <ErrorBox message={list.error} />}
       <div className="card table-wrap">
-        {list.loading && !list.data ? <Loading /> : (
+        {list.loading && !list.data ? <TableSkeleton /> : (
           <div className="table-scroll"><table>
             <thead>
-              <tr><th>Nhân viên</th><th className="right">Chỉ tiêu</th><th className="right">Thực tế</th><th style={{ width: 200 }}>Hoàn thành</th><th className="right">Hợp đồng thắng</th><th className="right">Pipeline mở</th><th /></tr>
+              <tr><th>Nhân viên</th><th className="right">Chỉ tiêu</th><th className="right">Thực tế</th><th style={{ width: 200 }}>Hoàn thành</th><th className="right">Cơ hội thắng</th><th className="right">Pipeline mở</th><th /></tr>
             </thead>
             <tbody>
               {list.data?.map((k) => (
@@ -74,7 +92,7 @@ export default function Kpi() {
                   <td className="right">{money(k.actual)}</td>
                   <td>
                     <div className="progress"><div className={k.achievementPercent >= 100 ? 'ok' : ''} style={{ width: `${Math.min(k.achievementPercent, 100)}%` }} /></div>
-                    <small className="muted">{k.achievementPercent}%</small>
+                    <small className="muted num">{percent(k.achievementPercent)}</small>
                   </td>
                   <td className="right">{k.wonDeals}</td>
                   <td className="right">{money(k.openPipelineValue)} <span className="muted">({k.openOpportunities})</span></td>
@@ -90,7 +108,13 @@ export default function Kpi() {
                   </td>
                 </tr>
               ))}
-              {list.data?.length === 0 && <tr><td colSpan={7} className="empty">Chưa có dữ liệu.</td></tr>}
+              {list.data?.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="empty">
+                    <EmptyState message="Chưa có dữ liệu KPI trong kỳ này." />
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table></div>
         )}
@@ -101,7 +125,7 @@ export default function Kpi() {
           <form onSubmit={(e) => void save(e)}>
             {formError && <ErrorBox message={formError} />}
             <Field label="Chỉ tiêu doanh thu (₫)">
-              <input type="number" min={0} step="1000000" required autoFocus value={target.amount} onChange={(e) => setTarget({ ...target, amount: e.target.value })} />
+              <input type="number" min={0} step="any" required autoFocus value={target.amount} onChange={(e) => setTarget({ ...target, amount: e.target.value })} />
             </Field>
             <div className="modal-foot">
               <button type="button" className="btn" onClick={() => setTarget(null)}>Huỷ</button>
@@ -123,12 +147,12 @@ export default function Kpi() {
           </div>
 
           {yearData.error && <ErrorBox message={yearData.error} />}
-          {yearData.loading && !yearData.data ? <Loading /> : (
+          {yearData.loading ? <Loading /> : (
             <>
               <div className="detail-stats">
                 <div className="mini-stat"><div className="k">Tổng chỉ tiêu năm</div><div className="v">{compact(totalYearTarget)}</div></div>
                 <div className="mini-stat"><div className="k">Tổng thực tế năm</div><div className="v">{compact(totalYearActual)}</div></div>
-                <div className="mini-stat"><div className="k">Tỷ lệ hoàn thành</div><div className="v">{totalYearPct}%</div></div>
+                <div className="mini-stat"><div className="k">Tỷ lệ hoàn thành</div><div className="v num">{percent(totalYearPct)}</div></div>
               </div>
 
               <div style={{ height: 240, marginBottom: 18 }}>
@@ -157,7 +181,7 @@ export default function Kpi() {
                           <td className="right">{money(m.actual)}</td>
                           <td>
                             <div className="progress"><div className={m.achievementPercent >= 100 ? 'ok' : ''} style={{ width: `${Math.min(m.achievementPercent, 100)}%` }} /></div>
-                            <small className="muted">{m.achievementPercent}%</small>
+                            <small className="muted num">{percent(m.achievementPercent)}</small>
                           </td>
                         </tr>
                       ))}

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
@@ -13,17 +14,20 @@ import { stageLabel } from '../labels'
 
 export default function Reports() {
   const toast = useToast()
-  const [year, setYear] = useState(() => new Date().getFullYear())
-  const [currentMonthNum] = useState(() => new Date().getMonth() + 1)
+  const [currentDate] = useState(() => {
+    const now = new Date()
+    return { year: now.getFullYear(), month: now.getMonth() + 1 }
+  })
+  const [year, setYear] = useState(currentDate.year)
+  const [kpiMonth, setKpiMonth] = useState(currentDate.month)
   const [exporting, setExporting] = useState<string | null>(null)
 
-  const report = useApi(() => api<ReportOverview>('/api/reports/overview', { query: { year } }), [year])
+  const report = useApi((signal) => api<ReportOverview>('/api/reports/overview', { query: { year }, signal }), [year])
 
   async function exportCsv(entity: 'customers' | 'opportunities' | 'quotes' | 'contracts' | 'kpi', label: string) {
     setExporting(entity)
     try {
-      const month = new Date().getMonth() + 1
-      await downloadFile(`/api/reports/export/${entity}`, `${entity}.csv`, entity === 'kpi' ? { year, month } : undefined)
+      await downloadFile(`/api/reports/export/${entity}`, `${entity}.csv`, entity === 'kpi' ? { year, month: kpiMonth } : undefined)
       toast.success(`Đã xuất báo cáo ${label} (CSV/Excel).`)
     } catch (err) {
       toast.error(errorMessage(err))
@@ -39,9 +43,9 @@ export default function Reports() {
     <>
       <PageHeader title="Báo cáo & Phân tích" subtitle="Tổng hợp hiệu suất kinh doanh, phễu chuyển đổi và xuất dữ liệu CSV UTF-8">
         <div className="inline-actions">
-          <button type="button" className="btn small" onClick={() => setYear((y) => y - 1)}>‹ {year - 1}</button>
+          <button type="button" className="btn small" aria-label={`Năm ${year - 1}`} onClick={() => setYear((y) => y - 1)}>‹ {year - 1}</button>
           <span className="num" style={{ minWidth: 48, textAlign: 'center', fontWeight: 600 }}>{year}</span>
-          <button type="button" className="btn small" onClick={() => setYear((y) => y + 1)}>{year + 1} ›</button>
+          <button type="button" className="btn small" aria-label={`Năm ${year + 1}`} onClick={() => setYear((y) => y + 1)}>{year + 1} ›</button>
         </div>
       </PageHeader>
 
@@ -57,7 +61,6 @@ export default function Reports() {
               ['opportunities', 'Cơ hội'],
               ['quotes', 'Báo giá'],
               ['contracts', 'Hợp đồng'],
-              ['kpi', 'KPI tháng'],
             ] as const).map(([key, label]) => (
               <button
                 key={key}
@@ -69,12 +72,30 @@ export default function Reports() {
                 <Icon name="download" size={14} /> {exporting === key ? 'Đang xuất…' : label}
               </button>
             ))}
+            <select
+              aria-label="Chọn tháng xuất KPI"
+              style={{ width: 'auto', height: 32, fontSize: 12.5 }}
+              value={kpiMonth}
+              onChange={(e) => setKpiMonth(Number(e.target.value))}
+            >
+              {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                <option key={m} value={m}>Tháng {m}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn small"
+              disabled={exporting !== null}
+              onClick={() => void exportCsv('kpi', `KPI tháng ${kpiMonth}/${year}`)}
+            >
+              <Icon name="download" size={14} /> {exporting === 'kpi' ? 'Đang xuất…' : `KPI T${kpiMonth}`}
+            </button>
           </div>
         </div>
       </div>
 
       {report.error && <ErrorBox message={report.error} />}
-      {report.loading && !d ? <Loading /> : d && (
+      {report.loading ? <Loading /> : d && (
         <>
           <div className="stats">
             <div className="card stat">
@@ -113,7 +134,7 @@ export default function Reports() {
                     {d.monthlyPerformance.map((m) => (
                       <Cell
                         key={m.month}
-                        fill={m.month === currentMonthNum ? 'var(--chart-accent)' : 'var(--chart-neutral)'}
+                        fill={d.year === currentDate.year && m.month === currentDate.month ? 'var(--chart-accent)' : 'var(--chart-neutral)'}
                       />
                     ))}
                   </Bar>
@@ -224,7 +245,7 @@ export default function Reports() {
               {d.expiringContracts.length === 0 ? <p className="muted">Không có hợp đồng nào sắp hết hạn</p> : (
                 <div className="list">
                   {d.expiringContracts.map((c) => (
-                    <div className="list-row" key={c.id}>
+                    <Link className="list-row" key={c.id} to={`/contracts?open=${c.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           <span className="code">{c.code}</span>
@@ -236,7 +257,7 @@ export default function Reports() {
                         <Badge value={c.daysRemaining <= 14 ? 'Terminated' : 'PendingSignature'} label={`Còn ${c.daysRemaining} ngày`} />
                         <div className="muted num" style={{ fontSize: 12, marginTop: 2 }}>{date(c.endDate)}</div>
                       </div>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               )}

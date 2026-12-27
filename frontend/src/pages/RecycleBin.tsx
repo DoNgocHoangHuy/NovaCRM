@@ -3,11 +3,13 @@ import { api, errorMessage } from '../api/client'
 import type { DeletedRecord, Paged } from '../api/types'
 import { useAuth } from '../auth/useAuth'
 import { Icon } from '../components/icons'
-import { Badge, ErrorBox, Loading, PageHeader, Pagination, SearchBox } from '../components/ui'
+import { Badge, EmptyState, ErrorBox, FilterChips, PageHeader, Pagination, SearchBox, TableSkeleton } from '../components/ui'
+import type { ActiveFilter } from '../components/ui'
 import { useConfirm } from '../components/useConfirm'
 import { useToast } from '../components/useToast'
 import { dateTime } from '../format'
 import { useApi } from '../hooks'
+import { localizeLabel } from '../labels'
 
 const entityTypes: { value: string; label: string }[] = [
   { value: 'Customer', label: 'Khách hàng' },
@@ -81,26 +83,35 @@ export default function RecycleBin() {
     }
   }
 
+  const activeFilters: ActiveFilter[] = []
+  if (search) activeFilters.push({ key: 'search', label: `Tìm: "${search}"`, onRemove: () => updateParam({ search: null, page: null }) })
+  if (entityType) activeFilters.push({ key: 'type', label: `Loại: ${entityLabelMap[entityType] ?? entityType}`, onRemove: () => updateParam({ type: null, page: null }) })
+  const hasFilters = activeFilters.length > 0
+  const clearAllFilters = () => updateParam({ search: null, type: null, page: null })
+
   return (
     <>
       <PageHeader title="Thùng rác" subtitle="Xem và khôi phục các bản ghi đã xoá mềm (Soft Delete)" />
 
-      <div className="toolbar">
-        <SearchBox
-          value={search}
-          onChange={(v) => updateParam({ search: v || null, page: null })}
-          placeholder="Tìm theo tên hoặc mã bản ghi đã xoá…"
-        />
-        <select value={entityType} onChange={(e) => updateParam({ type: e.target.value || null, page: null })}>
-          <option value="">Tất cả loại dữ liệu</option>
-          {entityTypes.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-        </select>
-      </div>
-
       {list.error && <ErrorBox message={list.error} />}
 
       <div className="card table-wrap">
-        {list.loading ? <Loading /> : (
+        <div className="table-toolbar">
+          <div className="table-toolbar-row">
+            <SearchBox
+              value={search}
+              onChange={(v) => updateParam({ search: v || null, page: null })}
+              placeholder="Tìm theo tên hoặc mã bản ghi đã xoá…"
+            />
+            <select aria-label="Lọc loại dữ liệu" value={entityType} onChange={(e) => updateParam({ type: e.target.value || null, page: null })}>
+              <option value="">Tất cả loại dữ liệu</option>
+              {entityTypes.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+          </div>
+          <FilterChips filters={activeFilters} onClearAll={clearAllFilters} />
+        </div>
+
+        {list.loading && !list.data ? <TableSkeleton /> : (
           <>
             <div className="table-scroll">
               <table>
@@ -120,7 +131,7 @@ export default function RecycleBin() {
                       <td><Badge value={r.entityType === 'Customer' ? 'Prospect' : 'Draft'} label={entityLabelMap[r.entityType] ?? r.entityType} /></td>
                       <td>{r.code ? <span className="code">{r.code}</span> : '—'}</td>
                       <td><strong>{r.title}</strong></td>
-                      <td className="muted">{r.subtitle ?? '—'}</td>
+                      <td className="muted">{r.subtitle ? localizeLabel(r.subtitle) : '—'}</td>
                       <td className="nowrap muted">{dateTime(r.deletedAt)}</td>
                       <td className="right nowrap">
                         <div className="inline-actions" style={{ justifyContent: 'flex-end' }}>
@@ -136,7 +147,15 @@ export default function RecycleBin() {
                       </td>
                     </tr>
                   )) : (
-                    <tr><td colSpan={6} className="empty">Thùng rác đang trống.</td></tr>
+                    <tr>
+                      <td colSpan={6} className="empty">
+                        <EmptyState
+                          message={hasFilters ? 'Không tìm thấy bản ghi nào trong Thùng rác.' : 'Thùng rác đang trống.'}
+                          actionLabel={hasFilters ? 'Xoá bộ lọc' : undefined}
+                          onAction={hasFilters ? clearAllFilters : undefined}
+                        />
+                      </td>
+                    </tr>
                   )}
                 </tbody>
               </table>

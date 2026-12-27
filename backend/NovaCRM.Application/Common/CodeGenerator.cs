@@ -4,5 +4,5 @@ namespace NovaCRM.Application.Common;
 public static class CodeGenerator
 {
     public static string New(string prefix) =>
-        $"{prefix}-{DateTime.UtcNow:yyMMdd}-{Guid.NewGuid().ToString("N")[..5].ToUpperInvariant()}";
+        $"{prefix}-{BusinessTime.NowVietnam:yyMMdd}-{Guid.NewGuid().ToString("N")[..5].ToUpperInvariant()}";
 }

@@ -22,7 +22,7 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
         var customers = db.Customers.Where(c => all || c.OwnerId == emp);
         var opps = db.Opportunities.Where(o => all || o.OwnerId == emp);
         var contracts = db.Contracts.Where(c => all || c.Customer.OwnerId == emp);
-        var targets = db.SalesTargets.Where(t => all || t.EmployeeId == emp);
+        var targets = db.SalesTargets.Where(t => t.Employee.IsActive && (all || t.EmployeeId == emp));
 
         // ---- 1. Hiệu suất 12 tháng trong năm (quy đổi sang tháng giờ Việt Nam UTC+7) ----
         var wonRows = await opps
@@ -72,8 +72,10 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
         var activeContractsValue = await contracts.Where(c => c.Status == ContractStatus.Active)
             .SumAsync(c => (decimal?)c.Value, ct) ?? 0m;
 
-        // ---- 2. Phễu chuyển đổi (SQL GroupBy) ----
+        // ---- 2. Phễu chuyển đổi trong năm (SQL GroupBy) ----
         var stageAgg = await opps
+            .Where(o => (o.CreatedAt >= yearStart && o.CreatedAt < yearEnd)
+                     || (o.ActualCloseDate != null && o.ActualCloseDate >= yearStart && o.ActualCloseDate < yearEnd))
             .GroupBy(o => o.Stage)
             .Select(g => new { Stage = g.Key, Count = g.Count(), Amount = g.Sum(x => x.Amount) })
             .ToListAsync(ct);
@@ -117,9 +119,11 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
             .Select(x => new CityReportDto(x.City, x.Count))
             .ToList();
 
-        // ---- 4. Top sản phẩm theo báo giá đã chấp nhận (SQL GroupBy + Sum) ----
+        // ---- 4. Top sản phẩm theo báo giá đã chấp nhận trong năm (SQL GroupBy + Sum) ----
         var topProductsRaw = await db.QuoteItems
-            .Where(i => i.Quote.Status == QuoteStatus.Accepted && (all || i.Quote.Customer.OwnerId == emp))
+            .Where(i => i.Quote.Status == QuoteStatus.Accepted
+                        && i.Quote.IssueDate >= yearStart && i.Quote.IssueDate < yearEnd
+                        && (all || i.Quote.Customer.OwnerId == emp))
             .GroupBy(i => i.Description)
             .Select(g => new
             {
@@ -135,10 +139,12 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
             .Select(x => new TopProductReportDto(x.Description, (decimal)x.TotalQuantity, Math.Round((decimal)x.TotalRevenue, 0)))
             .ToList();
 
-        // ---- 5. Hợp đồng sắp hết hạn trong 60 ngày ----
-        var until = now.AddDays(60);
+        // ---- 5. Hợp đồng sắp hết hạn trong 60 ngày (tính trọn ngày theo giờ VN) ----
+        var todayVn = BusinessTime.ToVietnamDate(now);
+        var todayStart = BusinessTime.StartOfDayUtc(todayVn);
+        var until = todayStart.AddDays(61);
         var expiringRaw = await contracts
-            .Where(c => c.Status == ContractStatus.Active && c.EndDate != null && c.EndDate >= now && c.EndDate <= until)
+            .Where(c => c.Status == ContractStatus.Active && c.EndDate != null && c.EndDate >= todayStart && c.EndDate < until)
             .OrderBy(c => c.EndDate)
             .Take(10)
             .Select(c => new { c.Id, c.Code, c.Title, Customer = c.Customer.Name, c.Value, EndDate = c.EndDate!.Value })
@@ -147,7 +153,7 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
         var expiring = expiringRaw
             .Select(c => new ExpiringContractReportDto(
                 c.Id, c.Code, c.Title, c.Customer, c.Value, c.EndDate,
-                Math.Max(0, (int)Math.Ceiling((c.EndDate - now).TotalDays))))
+                Math.Max(0, BusinessTime.ToVietnamDate(c.EndDate).DayNumber - todayVn.DayNumber)))
             .ToList();
 
         return new ReportOverviewDto(
@@ -231,6 +237,9 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
                 var nowVn = BusinessTime.NowVietnam;
                 var y = year ?? nowVn.Year;
                 var m = month ?? nowVn.Month;
+                if (y is < 2000 or > 2100 || m is < 1 or > 12)
+                    throw new DomainException("Năm hoặc tháng xuất KPI không hợp lệ.");
+
                 var start = BusinessTime.StartOfMonthUtc(y, m);
                 var end = BusinessTime.StartOfNextMonthUtc(y, m);
 
@@ -277,7 +286,10 @@ public class ReportService(IApplicationDbContext db, ICurrentUser user) : IRepor
     {
         if (string.IsNullOrEmpty(value)) return "";
         var v = value;
-        if (v[0] is '=' or '+' or '-' or '@') v = "'" + v;
+        var trimmed = v.TrimStart();
+        if (v[0] is '=' or '+' or '-' or '@' or '\t' or '\r'
+            || (trimmed.Length > 0 && trimmed[0] is '=' or '+' or '-' or '@'))
+            v = "'" + v;
         return v.Contains(',') || v.Contains('"') || v.Contains('\n') || v.Contains('\r')
             ? $"\"{v.Replace("\"", "\"\"")}\""
             : v;

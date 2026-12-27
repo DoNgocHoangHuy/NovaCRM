@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { api, errorMessage, isAbortError, uploadFile } from '../api/client'
-import type { NotificationSummary, SearchHit } from '../api/types'
+import type { AuthResponse, NotificationSummary, SearchHit } from '../api/types'
 import { useAuth } from '../auth/useAuth'
 import { dateTime } from '../format'
 import { useApi } from '../hooks'
 import { roleLabel } from '../labels'
-import { startRealtime, stopRealtime, subscribeRealtime } from '../realtime/hub'
+import { restartRealtime, startRealtime, stopRealtime, subscribeRealtime } from '../realtime/hub'
 import { BrandMark, Icon } from './icons'
 import type { IconName } from './icons'
-import { Avatar, Badge, ErrorBox, Field, Modal, SuccessBox } from './ui'
+import { Avatar, Badge, ErrorBox, Field, Loading, Modal, SuccessBox } from './ui'
 import { useToast } from './useToast'
 
 type NavItem = { to: string; label: string; icon: IconName; end?: boolean; managerOnly?: boolean }
@@ -55,7 +55,7 @@ const hitTypeLabel: Record<SearchHit['type'], string> = {
 }
 
 export default function Layout() {
-  const { user, isManager, logout, refreshProfile } = useAuth()
+  const { user, isManager, logout, refreshProfile, applySession } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -102,10 +102,27 @@ export default function Layout() {
     })
   }
 
-  // Notifications + SignalR Real-time
+  // Notifications + SignalR Real-time + trạng thái đã đọc phía client
   const notifications = useApi((signal) => api<NotificationSummary>('/api/notifications', { signal }), [pathname])
   const [bellOpen, setBellOpen] = useState(false)
   const bellRef = useRef<HTMLDivElement | null>(null)
+  const readStorageKey = user ? `novacrm.readNotifs.${user.id}` : 'novacrm.readNotifs'
+  const [readNotifIds, setReadNotifIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(readStorageKey)
+      return raw ? (JSON.parse(raw) as string[]) : []
+    } catch {
+      return []
+    }
+  })
+
+  function markNotifRead(ids: string[]) {
+    setReadNotifIds((prev) => {
+      const merged = Array.from(new Set([...prev, ...ids])).slice(-200)
+      try { localStorage.setItem(readStorageKey, JSON.stringify(merged)) } catch { /* ignore */ }
+      return merged
+    })
+  }
 
   useEffect(() => {
     void startRealtime()
@@ -117,9 +134,14 @@ export default function Layout() {
       const data = p as { code?: string; customer?: string } | null
       toast.info(`Báo giá ${data?.code ?? ''} (${data?.customer ?? ''}) đang chờ phê duyệt.`)
     })
+    const unsubRevoked = subscribeRealtime('SessionRevoked', () => {
+      toast.error('Phiên đăng nhập đã bị thu hồi do tài khoản bị thay đổi quyền hoặc tạm khoá.')
+      void logout()
+    })
     return () => {
       unsubNotif()
       unsubQuote()
+      unsubRevoked()
       void stopRealtime()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -143,9 +165,15 @@ export default function Layout() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        setSearchOpen((v) => !v)
+        setSearchOpen((v) => {
+          if (!v) { setSearchTerm(''); setHits([]); setSearching(false) }
+          return !v
+        })
       }
-      if (e.key === 'Escape') setMobileOpen(false)
+      if (e.key === 'Escape') {
+        setMobileOpen(false)
+        setBellOpen(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -155,6 +183,7 @@ export default function Layout() {
     const q = searchTerm.trim()
     if (!searchOpen || q.length < 2) {
       setHits([])
+      setSearching(false)
       return
     }
     const controller = new AbortController()
@@ -168,6 +197,7 @@ export default function Layout() {
     return () => {
       controller.abort()
       window.clearTimeout(t)
+      setSearching(false)
     }
   }, [searchOpen, searchTerm])
 
@@ -218,12 +248,16 @@ export default function Layout() {
     }
     setSavingPwd(true)
     try {
-      await api('/api/auth/change-password', {
+      const fresh = await api<AuthResponse>('/api/auth/change-password', {
         method: 'POST',
         body: { currentPassword: pwd.currentPassword, newPassword: pwd.newPassword },
       })
+      if (fresh?.accessToken) {
+        applySession?.(fresh)
+        void restartRealtime()
+      }
       setPwd({ currentPassword: '', newPassword: '', confirmPassword: '' })
-      setPwdOk('Đổi mật khẩu thành công. Các phiên đăng nhập cũ đã được thu hồi.')
+      setPwdOk('Đổi mật khẩu thành công. Các phiên đăng nhập ở thiết bị khác đã được thu hồi.')
       toast.success('Đã cập nhật mật khẩu thành công.')
     } catch (err) {
       setPwdError(errorMessage(err))
@@ -232,8 +266,10 @@ export default function Layout() {
     }
   }
 
-  const notifCount = notifications.data?.totalCount ?? 0
-  const hasUrgent = (notifications.data?.urgentCount ?? 0) > 0
+  const allNotifs = notifications.data?.items ?? []
+  const unreadNotifs = allNotifs.filter((n) => !readNotifIds.includes(n.id))
+  const notifCount = unreadNotifs.length
+  const hasUrgent = unreadNotifs.some((n) => n.severity === 'danger')
 
   return (
     <div className="shell">
@@ -275,7 +311,14 @@ export default function Layout() {
       <div className="main">
         <header className="topbar">
           <div className="topbar-left">
-            <button type="button" className="icon-btn" onClick={toggleSidebar} title={collapsed ? 'Mở rộng menu' : 'Thu gọn menu'} aria-label="Chuyển đổi menu">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={toggleSidebar}
+              aria-expanded={!collapsed}
+              title={collapsed ? 'Mở rộng menu' : 'Thu gọn menu'}
+              aria-label="Chuyển đổi menu"
+            >
               <Icon name="panelLeft" size={18} />
             </button>
             <div className="topbar-title-wrap">
@@ -306,7 +349,13 @@ export default function Layout() {
                 type="button"
                 className="icon-btn bell-btn"
                 aria-label="Thông báo"
-                onClick={() => { setBellOpen((v) => !v); notifications.reload() }}
+                aria-haspopup="true"
+                aria-expanded={bellOpen}
+                onClick={() => {
+                  const opening = !bellOpen
+                  setBellOpen(opening)
+                  if (opening) notifications.reload()
+                }}
               >
                 <Icon name="bell" size={16} />
                 {notifCount > 0 && <span className={`bell-badge${hasUrgent ? ' urgent' : ''}`}>{notifCount > 99 ? '99+' : notifCount}</span>}
@@ -316,21 +365,40 @@ export default function Layout() {
                 <div className="popover">
                   <div className="popover-head">
                     <strong>Nhắc việc &amp; Cảnh báo</strong>
-                    <span className="muted num">{notifCount}</span>
+                    <div className="inline-actions" style={{ gap: 8 }}>
+                      {unreadNotifs.length > 0 && (
+                        <button
+                          type="button"
+                          className="filter-clear-all"
+                          onClick={() => markNotifRead(unreadNotifs.map((n) => n.id))}
+                        >
+                          Đã đọc hết
+                        </button>
+                      )}
+                      <span className="muted num">{notifCount}</span>
+                    </div>
                   </div>
                   <div className="popover-body">
-                    {notifications.data?.items.length ? (
-                      notifications.data.items.map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          className={`notif-item ${n.severity}`}
-                          onClick={() => { setBellOpen(false); navigate(n.link) }}
-                        >
-                          <div className="notif-title">{n.title}</div>
-                          <div className="notif-sub">{n.subtitle}, <span className="num">{dateTime(n.date)}</span></div>
-                        </button>
-                      ))
+                    {allNotifs.length ? (
+                      allNotifs.map((n) => {
+                        const isRead = readNotifIds.includes(n.id)
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            className={`notif-item ${n.severity}`}
+                            style={isRead ? { opacity: 0.62 } : undefined}
+                            onClick={() => {
+                              markNotifRead([n.id])
+                              setBellOpen(false)
+                              navigate(n.link)
+                            }}
+                          >
+                            <div className="notif-title">{n.title}</div>
+                            <div className="notif-sub">{n.subtitle}, <span className="num">{dateTime(n.date)}</span></div>
+                          </button>
+                        )
+                      })
                     ) : (
                       <div className="empty" style={{ padding: '24px 16px' }}>Không có cảnh báo</div>
                     )}
@@ -349,7 +417,9 @@ export default function Layout() {
           </div>
         </header>
         <main className="content" key={pathname}>
-          <Outlet />
+          <Suspense fallback={<Loading />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
 

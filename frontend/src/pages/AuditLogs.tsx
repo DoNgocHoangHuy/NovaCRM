@@ -2,7 +2,10 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { AuditLog, Paged } from '../api/types'
-import { Badge, ErrorBox, Loading, Modal, PageHeader, Pagination, SearchBox, SortableTh } from '../components/ui'
+import {
+  Badge, EmptyState, ErrorBox, FilterChips, Modal, PageHeader, Pagination, SearchBox, SortableTh, TableSkeleton,
+} from '../components/ui'
+import type { ActiveFilter } from '../components/ui'
 import { dateTime } from '../format'
 import { useApi } from '../hooks'
 
@@ -18,8 +21,11 @@ const actionMeta: Record<string, { label: string; tone: string }> = {
   ResetPassword: { label: 'Đặt lại MK', tone: 'PendingSignature' },
   ForgotPassword: { label: 'Quên MK', tone: 'PendingSignature' },
   ResetPasswordSelf: { label: 'Tự đặt lại MK', tone: 'Prospect' },
+  ChangePassword: { label: 'Đổi mật khẩu', tone: 'Prospect' },
+  RoleChanged: { label: 'Đổi vai trò', tone: 'PendingSignature' },
   SentEmail: { label: 'Gửi email', tone: 'Sent' },
   AutoExpired: { label: 'Tự hết hạn', tone: 'Expired' },
+  DailyReminder: { label: 'Nhắc việc tự động', tone: 'Sent' },
 }
 
 const entityLabels: Record<string, string> = {
@@ -46,6 +52,12 @@ function parseJsonRecord(raw?: string | null): Record<string, unknown> {
   } catch {
     return {}
   }
+}
+
+function formatDiffVal(v: unknown): string {
+  if (v === undefined || v === null) return '—'
+  if (typeof v === 'object') return JSON.stringify(v)
+  return String(v)
 }
 
 export default function AuditLogs() {
@@ -81,6 +93,13 @@ export default function AuditLogs() {
     [page, search, entityType, action, sortBy, sortDir],
   )
 
+  const activeFilters: ActiveFilter[] = []
+  if (search) activeFilters.push({ key: 'search', label: `Tìm: "${search}"`, onRemove: () => updateParam({ search: null, page: null }) })
+  if (entityType) activeFilters.push({ key: 'entityType', label: `Đối tượng: ${entityLabels[entityType] ?? entityType}`, onRemove: () => updateParam({ entityType: null, page: null }) })
+  if (action) activeFilters.push({ key: 'action', label: `Hành động: ${actionMeta[action]?.label ?? action}`, onRemove: () => updateParam({ action: null, page: null }) })
+  const hasFilters = activeFilters.length > 0
+  const clearAllFilters = () => updateParam({ search: null, entityType: null, action: null, page: null })
+
   const oldMap = parseJsonRecord(selected?.oldValues)
   const newMap = parseJsonRecord(selected?.newValues)
   const diffKeys = Array.from(new Set([...Object.keys(oldMap), ...Object.keys(newMap)]))
@@ -89,21 +108,24 @@ export default function AuditLogs() {
     <>
       <PageHeader title="Nhật ký hệ thống (Audit Log)" subtitle="Truy vết tự động toàn bộ thao tác kèm so sánh chi tiết Giá trị cũ → Giá trị mới" />
 
-      <div className="toolbar">
-        <SearchBox placeholder="Tìm theo mô tả, mã, trường thay đổi, người thao tác…" value={search} onChange={(v) => updateParam({ search: v || null, page: null })} />
-        <select value={entityType} onChange={(e) => updateParam({ entityType: e.target.value || null, page: null })}>
-          <option value="">Tất cả đối tượng</option>
-          {Object.entries(entityLabels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>
-        <select value={action} onChange={(e) => updateParam({ action: e.target.value || null, page: null })}>
-          <option value="">Tất cả hành động</option>
-          {Object.entries(actionMeta).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-        </select>
-      </div>
-
       {list.error && <ErrorBox message={list.error} />}
       <div className="card table-wrap">
-        {list.loading && !list.data ? <Loading /> : (
+        <div className="table-toolbar">
+          <div className="table-toolbar-row">
+            <SearchBox placeholder="Tìm theo mô tả, mã, trường thay đổi, người thao tác…" value={search} onChange={(v) => updateParam({ search: v || null, page: null })} />
+            <select aria-label="Lọc đối tượng" value={entityType} onChange={(e) => updateParam({ entityType: e.target.value || null, page: null })}>
+              <option value="">Tất cả đối tượng</option>
+              {Object.entries(entityLabels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            <select aria-label="Lọc hành động" value={action} onChange={(e) => updateParam({ action: e.target.value || null, page: null })}>
+              <option value="">Tất cả hành động</option>
+              {Object.entries(actionMeta).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+            </select>
+          </div>
+          <FilterChips filters={activeFilters} onClearAll={clearAllFilters} />
+        </div>
+
+        {list.loading && !list.data ? <TableSkeleton rows={8} /> : (
           <div className="table-scroll"><table>
             <thead>
               <tr>
@@ -141,7 +163,17 @@ export default function AuditLogs() {
                   </tr>
                 )
               })}
-              {list.data?.items.length === 0 && <tr><td colSpan={7} className="empty">Chưa có nhật ký thao tác nào.</td></tr>}
+              {list.data?.items.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="empty">
+                    <EmptyState
+                      message={hasFilters ? 'Không tìm thấy bản ghi nhật ký phù hợp.' : 'Chưa có nhật ký thao tác nào.'}
+                      actionLabel={hasFilters ? 'Xoá bộ lọc' : undefined}
+                      onAction={hasFilters ? clearAllFilters : undefined}
+                    />
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table></div>
         )}
@@ -172,8 +204,8 @@ export default function AuditLogs() {
                   {diffKeys.map((k) => (
                     <tr key={k}>
                       <td><strong>{k}</strong></td>
-                      <td className="diff-old">{oldMap[k] !== undefined && oldMap[k] !== null ? String(oldMap[k]) : '—'}</td>
-                      <td className="diff-new">{newMap[k] !== undefined && newMap[k] !== null ? String(newMap[k]) : '—'}</td>
+                      <td className="diff-old">{formatDiffVal(oldMap[k])}</td>
+                      <td className="diff-new">{formatDiffVal(newMap[k])}</td>
                     </tr>
                   ))}
                 </tbody>

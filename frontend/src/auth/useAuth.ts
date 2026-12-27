@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { UserInfo } from '../api/types'
+import type { AuthResponse, UserInfo } from '../api/types'
 
 export type AuthState = {
   user: UserInfo | null
@@ -9,6 +9,7 @@ export type AuthState = {
   login: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
   refreshProfile: () => Promise<void>
+  applySession?: (res: AuthResponse) => void
 }
 
 export const AuthContext = createContext<AuthState | null>(null)

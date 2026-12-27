@@ -14,7 +14,7 @@ namespace NovaCRM.API.Controllers;
 public class AuthController(
     IAuthService auth,
     ICurrentUser currentUser,
-    IWebHostEnvironment env,
+    IConfiguration config,
     IOptions<JwtSettings> jwtOptions) : ControllerBase
 {
     public const string RefreshCookieName = "novacrm_refresh";
@@ -83,11 +83,11 @@ public class AuthController(
         Ok(await auth.GetProfileAsync(currentUser.UserId!, ct));
 
     [HttpPost("change-password")]
-    public async Task<IActionResult> ChangePassword(ChangePasswordRequest request, CancellationToken ct)
+    public async Task<ActionResult<AuthResponse>> ChangePassword(ChangePasswordRequest request, CancellationToken ct)
     {
-        await auth.ChangePasswordAsync(currentUser.UserId!, request, ct);
-        Response.Cookies.Delete(RefreshCookieName, BuildCookieOptions());
-        return NoContent();
+        var result = await auth.ChangePasswordAsync(currentUser.UserId!, request, ct);
+        SetRefreshCookie(result.RefreshToken!);
+        return Ok(result with { RefreshToken = null });
     }
 
     /// <summary>Admin đặt lại mật khẩu và mở khoá cho nhân viên.</summary>
@@ -106,11 +106,18 @@ public class AuthController(
         Response.Cookies.Append(RefreshCookieName, refreshToken, opts);
     }
 
-    private CookieOptions BuildCookieOptions() => new()
+    private CookieOptions BuildCookieOptions()
     {
-        HttpOnly = true,
-        Secure = !env.IsDevelopment() || Request.IsHttps,
-        SameSite = SameSiteMode.Strict,
-        Path = "/api/auth"
-    };
+        var publicBase = config["App:PublicBaseUrl"];
+        var requireHttps = config.GetValue("Auth:RequireHttpsCookie", false)
+            || (!string.IsNullOrWhiteSpace(publicBase) && publicBase.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+
+        return new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = Request.IsHttps || requireHttps,
+            SameSite = SameSiteMode.Strict,
+            Path = "/api/auth"
+        };
+    }
 }

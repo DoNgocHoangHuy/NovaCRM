@@ -2,7 +2,7 @@ import type { QuoteDetail, QuoteStatus } from '../../api/types'
 import { AttachmentsPanel } from '../../components/AttachmentsPanel'
 import { Icon } from '../../components/icons'
 import { Badge, ErrorBox, Modal } from '../../components/ui'
-import { date, dateTime, money, percent } from '../../format'
+import { date, dateTime, money, num, percent } from '../../format'
 import { approvalStatusLabel, quoteStatusLabel } from '../../labels'
 import { printQuote } from '../../utils/printDoc'
 
@@ -10,24 +10,28 @@ export function QuoteDetailModal({
   detail,
   isManager,
   actionError,
+  actionBusy = false,
   onClose,
   onOpenEmail,
   onSubmitApproval,
   onOpenApprovalModal,
   onChangeStatus,
   onEdit,
+  onClone,
   onConvert,
   onDelete,
 }: {
   detail: QuoteDetail
   isManager: boolean
   actionError: string | null
+  actionBusy?: boolean
   onClose: () => void
   onOpenEmail: (q: QuoteDetail) => void
   onSubmitApproval: (id: string) => void
   onOpenApprovalModal: (q: QuoteDetail, mode: 'approve' | 'reject') => void
   onChangeStatus: (id: string, next: QuoteStatus) => void
   onEdit: (id: string) => void
+  onClone: (id: string) => void
   onConvert: (q: QuoteDetail) => void
   onDelete: (id: string, code: string) => void
 }) {
@@ -57,55 +61,58 @@ export function QuoteDetailModal({
           <button type="button" className="btn small" onClick={() => printQuote(detail)}>
             <Icon name="printer" size={14} /> In / PDF
           </button>
+          <button type="button" className="btn small" disabled={actionBusy} onClick={() => onClone(detail.id)}>
+            <Icon name="copy" size={14} /> Nhân bản
+          </button>
           {(detail.status === 'Draft' || detail.status === 'Sent') && (!detail.requiresApproval || detail.approvalStatus === 'Approved' || isManager) && (
-            <button type="button" className="btn small" onClick={() => onOpenEmail(detail)}>
+            <button type="button" className="btn small" disabled={actionBusy} onClick={() => onOpenEmail(detail)}>
               <Icon name="mail" size={14} /> Gửi Email
             </button>
           )}
           {detail.status === 'Draft' && detail.requiresApproval && detail.approvalStatus !== 'Approved' && !isManager && (
-            <button type="button" className="btn small primary" onClick={() => onSubmitApproval(detail.id)}>
+            <button type="button" className="btn small primary" disabled={actionBusy} onClick={() => onSubmitApproval(detail.id)}>
               Gửi duyệt quản lý
             </button>
           )}
           {detail.status === 'PendingApproval' && isManager && (
             <>
-              <button type="button" className="btn small primary" onClick={() => onOpenApprovalModal(detail, 'approve')}>
+              <button type="button" className="btn small primary" disabled={actionBusy} onClick={() => onOpenApprovalModal(detail, 'approve')}>
                 <Icon name="check" size={14} /> Phê duyệt
               </button>
-              <button type="button" className="btn small danger" onClick={() => onOpenApprovalModal(detail, 'reject')}>
+              <button type="button" className="btn small danger" disabled={actionBusy} onClick={() => onOpenApprovalModal(detail, 'reject')}>
                 Từ chối duyệt
               </button>
             </>
           )}
           {detail.status === 'Draft' && (!detail.requiresApproval || detail.approvalStatus === 'Approved' || isManager) && (
-            <button type="button" className="btn small primary" onClick={() => onChangeStatus(detail.id, 'Sent')}>Gửi khách hàng</button>
+            <button type="button" className="btn small primary" disabled={actionBusy} onClick={() => onChangeStatus(detail.id, 'Sent')}>Gửi khách hàng</button>
           )}
-          {(detail.status === 'Draft' || detail.status === 'PendingApproval') && (
-            <button type="button" className="btn small" onClick={() => onEdit(detail.id)}>Sửa</button>
+          {detail.status === 'Draft' && (
+            <button type="button" className="btn small" disabled={actionBusy} onClick={() => onEdit(detail.id)}>Sửa</button>
           )}
           {detail.status === 'Sent' && (
             <>
-              <button type="button" className="btn small primary" onClick={() => onChangeStatus(detail.id, 'Accepted')}>Khách chấp nhận</button>
-              <button type="button" className="btn small danger" onClick={() => onChangeStatus(detail.id, 'Rejected')}>Từ chối</button>
-              <button type="button" className="btn small" onClick={() => onChangeStatus(detail.id, 'Expired')}>Hết hạn</button>
+              <button type="button" className="btn small primary" disabled={actionBusy} onClick={() => onChangeStatus(detail.id, 'Accepted')}>Khách chấp nhận</button>
+              <button type="button" className="btn small danger" disabled={actionBusy} onClick={() => onChangeStatus(detail.id, 'Rejected')}>Từ chối</button>
+              <button type="button" className="btn small" disabled={actionBusy} onClick={() => onChangeStatus(detail.id, 'Expired')}>Hết hạn</button>
             </>
           )}
           {detail.status === 'Accepted' && (
-            <button type="button" className="btn small primary" onClick={() => onConvert(detail)}>
+            <button type="button" className="btn small primary" disabled={actionBusy} onClick={() => onConvert(detail)}>
               <Icon name="filePlus" size={15} /> Tạo hợp đồng từ báo giá
             </button>
           )}
           {detail.status !== 'Accepted' && (
-            <button type="button" className="btn small danger" onClick={() => onDelete(detail.id, detail.code)}>Xoá</button>
+            <button type="button" className="btn small danger" disabled={actionBusy} onClick={() => onDelete(detail.id, detail.code)}>Xoá</button>
           )}
         </div>
       </div>
 
       <div className="detail-grid">
         <div className="detail-item"><div className="k">Khách hàng</div><div className="v">{detail.customerName}</div></div>
-        <div className="detail-item"><div className="k">Ngày lập</div><div className="v">{date(detail.issueDate)}</div></div>
-        <div className="detail-item"><div className="k">Hiệu lực đến</div><div className="v">{date(detail.validUntil)}</div></div>
-        <div className="detail-item"><div className="k">Thuế VAT</div><div className="v">{detail.taxPercent}%</div></div>
+        <div className="detail-item"><div className="k">Ngày lập</div><div className="v num">{date(detail.issueDate)}</div></div>
+        <div className="detail-item"><div className="k">Hiệu lực đến</div><div className="v num">{date(detail.validUntil)}</div></div>
+        <div className="detail-item"><div className="k">Thuế VAT</div><div className="v num">{percent(detail.taxPercent)}</div></div>
         {detail.notes && (
           <div className="detail-item span2"><div className="k">Ghi chú</div><div className="v">{detail.notes}</div></div>
         )}
@@ -122,10 +129,10 @@ export function QuoteDetailModal({
               {detail.items.map((it) => (
                 <tr key={it.id}>
                   <td>{it.description}</td>
-                  <td className="right">{it.quantity}</td>
-                  <td className="right nowrap">{money(it.unitPrice)}</td>
-                  <td className="right">{it.discountPercent}%</td>
-                  <td className="right nowrap"><strong>{money(it.lineTotal)}</strong></td>
+                  <td className="right num">{num(it.quantity)}</td>
+                  <td className="right nowrap num">{money(it.unitPrice)}</td>
+                  <td className="right num">{percent(it.discountPercent)}</td>
+                  <td className="right nowrap num"><strong>{money(it.lineTotal)}</strong></td>
                 </tr>
               ))}
             </tbody>
@@ -134,9 +141,9 @@ export function QuoteDetailModal({
       </div>
 
       <div className="totals-card">
-        <div className="totals-row"><span className="muted">Tạm tính</span><span>{money(detail.subTotal)}</span></div>
-        <div className="totals-row"><span className="muted">Thuế VAT ({detail.taxPercent}%)</span><span>{money(detail.taxAmount)}</span></div>
-        <div className="totals-row grand"><span>Tổng cộng</span><span>{money(detail.total)}</span></div>
+        <div className="totals-row"><span className="muted">Tạm tính</span><span className="num">{money(detail.subTotal)}</span></div>
+        <div className="totals-row"><span className="muted">Thuế VAT ({percent(detail.taxPercent)})</span><span className="num">{money(detail.taxAmount)}</span></div>
+        <div className="totals-row grand"><span>Tổng cộng</span><span className="num">{money(detail.total)}</span></div>
       </div>
 
       <div className="divider" />

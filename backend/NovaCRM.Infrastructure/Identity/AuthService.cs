@@ -29,6 +29,8 @@ public class AuthService(
         var user = await userManager.FindByEmailAsync(request.Email.Trim());
         if (user is null) throw new UnauthorizedException(invalid);
 
+        if (!user.IsActive) throw new UnauthorizedException("Tài khoản đã bị vô hiệu hoá.");
+
         if (await userManager.IsLockedOutAsync(user))
             throw new UnauthorizedException("Tài khoản tạm thời bị khoá do đăng nhập sai nhiều lần. Vui lòng thử lại sau.");
 
@@ -37,7 +39,6 @@ public class AuthService(
             await userManager.AccessFailedAsync(user);
             throw new UnauthorizedException(invalid);
         }
-        if (!user.IsActive) throw new UnauthorizedException("Tài khoản đã bị vô hiệu hoá.");
 
         await userManager.ResetAccessFailedCountAsync(user);
         db.AuditLogs.Add(new AuditLog
@@ -61,19 +62,25 @@ public class AuthService(
         var hash = tokens.Hash(refreshToken);
         var stored = await db.RefreshTokens.FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
 
-        if (stored is null || !stored.IsActive)
-        {
-            if (stored is not null)
-            {
-                var active = await db.RefreshTokens.Where(t => t.UserId == stored.UserId && t.RevokedAt == null).ToListAsync(ct);
-                foreach (var t in active) t.RevokedAt = DateTime.UtcNow;
-                await db.SaveChangesAsync(ct);
-            }
+        if (stored is null)
             throw new UnauthorizedException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.");
+
+        // Chỉ kích hoạt Reuse Detection (thu hồi toàn bộ phiên) khi token ĐÃ BỊ THU HỒI nhưng vẫn bị tái sử dụng.
+        // Token hết hạn tự nhiên (RevokedAt == null && ExpiresAt <= UtcNow) KHÔNG được phép đá các thiết bị khác.
+        if (stored.RevokedAt is not null)
+        {
+            var active = await db.RefreshTokens.Where(t => t.UserId == stored.UserId && t.RevokedAt == null).ToListAsync(ct);
+            foreach (var t in active) t.RevokedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+            throw new UnauthorizedException("Phiên đăng nhập đã bị thu hồi do phát hiện sử dụng lại mã cũ.");
         }
 
+        if (stored.ExpiresAt <= DateTime.UtcNow)
+            throw new UnauthorizedException("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+
         var user = await userManager.FindByIdAsync(stored.UserId);
-        if (user is null || !user.IsActive) throw new UnauthorizedException("Tài khoản không khả dụng.");
+        if (user is null || !user.IsActive || await userManager.IsLockedOutAsync(user))
+            throw new UnauthorizedException("Tài khoản không khả dụng.");
 
         stored.RevokedAt = DateTime.UtcNow;
         return await IssueAsync(user, ct);
@@ -110,35 +117,44 @@ public class AuthService(
         if (!created.Succeeded)
             throw new DomainException(string.Join(" ", created.Errors.Select(e => e.Description)));
 
-        var roleResult = await userManager.AddToRoleAsync(user, request.Role);
-        if (!roleResult.Succeeded)
+        try
+        {
+            var roleResult = await userManager.AddToRoleAsync(user, request.Role);
+            if (!roleResult.Succeeded)
+                throw new DomainException(string.Join(" ", roleResult.Errors.Select(e => e.Description)));
+
+            var employee = new Employee
+            {
+                Code = CodeGenerator.New("NV"),
+                FullName = user.FullName,
+                Email = email,
+                Phone = request.Phone,
+                Department = request.Department,
+                Position = request.Position,
+                UserId = user.Id
+            };
+            db.Employees.Add(employee);
+            await db.SaveChangesAsync(ct);
+
+            user.EmployeeId = employee.Id;
+            var upd = await userManager.UpdateAsync(user);
+            if (!upd.Succeeded)
+                throw new DomainException(string.Join(" ", upd.Errors.Select(e => e.Description)));
+        }
+        catch
         {
             await userManager.DeleteAsync(user);
-            throw new DomainException(string.Join(" ", roleResult.Errors.Select(e => e.Description)));
+            throw;
         }
-
-        var employee = new Employee
-        {
-            Code = CodeGenerator.New("NV"),
-            FullName = user.FullName,
-            Email = email,
-            Phone = request.Phone,
-            Department = request.Department,
-            Position = request.Position,
-            UserId = user.Id
-        };
-        db.Employees.Add(employee);
-        await db.SaveChangesAsync(ct);
-
-        user.EmployeeId = employee.Id;
-        await userManager.UpdateAsync(user);
 
         return await ToInfoAsync(user, ct);
     }
 
-    public async Task ChangePasswordAsync(string userId, ChangePasswordRequest request, CancellationToken ct = default)
+    public async Task<AuthResponse> ChangePasswordAsync(string userId, ChangePasswordRequest request, CancellationToken ct = default)
     {
         var user = await userManager.FindByIdAsync(userId) ?? throw new NotFoundException("người dùng", userId);
+        if (!user.IsActive) throw new UnauthorizedException("Tài khoản đã bị vô hiệu hoá.");
+
         var result = await userManager.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
         if (!result.Succeeded)
             throw new DomainException(string.Join(" ", result.Errors.Select(e => e.Description)));
@@ -146,7 +162,20 @@ public class AuthService(
         await userManager.UpdateSecurityStampAsync(user);
         var active = await db.RefreshTokens.Where(t => t.UserId == userId && t.RevokedAt == null).ToListAsync(ct);
         foreach (var t in active) t.RevokedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            UserId = user.Id,
+            UserName = user.FullName,
+            Action = "ChangePassword",
+            EntityType = "Auth",
+            EntityId = user.Id,
+            Summary = $"Người dùng tự đổi mật khẩu ({user.Email})",
+            CreatedAt = DateTime.UtcNow
+        });
+
+        // Cấp phiên mới cho thiết bị hiện tại trong khi mọi phiên cũ trên thiết bị khác bị thu hồi tức thì.
+        return await IssueAsync(user, ct);
     }
 
     public async Task ResetPasswordAsync(string adminUserId, ResetPasswordRequest request, CancellationToken ct = default)
@@ -202,7 +231,7 @@ public class AuthService(
               <h2>Khôi phục mật khẩu NovaCRM</h2>
               <p>Xin chào <strong>{WebUtility.HtmlEncode(user.FullName)}</strong>,</p>
               <p>Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản <strong>{WebUtility.HtmlEncode(email)}</strong>.</p>
-              <p><a href="{link}" style="display:inline-block;padding:10px 18px;background:#4f46e5;color:#fff;text-decoration:none;border-radius:8px;font-weight:600">Đặt lại mật khẩu</a></p>
+              <p><a href="{link}" style="display:inline-block;padding:10px 18px;background:#0f766e;color:#fff;text-decoration:none;border-radius:8px;font-weight:600">Đặt lại mật khẩu</a></p>
               <p style="font-size:12px;color:#64748b">Nếu bạn không yêu cầu thao tác này, hãy bỏ qua email này.</p>
             </div>
             """;
@@ -230,6 +259,8 @@ public class AuthService(
         var email = request.Email.Trim();
         var user = await userManager.FindByEmailAsync(email)
             ?? throw new DomainException("Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.");
+        if (!user.IsActive)
+            throw new DomainException("Tài khoản đã bị vô hiệu hoá, không thể đặt lại mật khẩu.");
 
         var result = await userManager.ResetPasswordAsync(user, request.Token, request.NewPassword);
         if (!result.Succeeded)

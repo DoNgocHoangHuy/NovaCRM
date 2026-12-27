@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace NovaCRM.Application.Common;
 
 /// <summary>
@@ -7,6 +9,7 @@ namespace NovaCRM.Application.Common;
 public static class BusinessTime
 {
     public static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
+    public static readonly CultureInfo VietnamCulture = CultureInfo.GetCultureInfo("vi-VN");
 
     public static DateTime NowVietnam => DateTime.UtcNow + VietnamOffset;
 
@@ -46,4 +49,13 @@ public static class BusinessTime
 
     public static string FormatDateTime(DateTime utcOrAny) =>
         ToVietnamTime(utcOrAny).ToString("dd/MM/yyyy HH:mm");
+
+    public static string FormatMoney(decimal amount) =>
+        $"{Math.Round(amount, 0).ToString("N0", VietnamCulture)} ₫";
+
+    public static string FormatNumber(decimal value) =>
+        value.ToString("0.##", VietnamCulture);
+
+    public static string FormatPercent(decimal value) =>
+        $"{value.ToString("0.#", VietnamCulture)}%";
 }

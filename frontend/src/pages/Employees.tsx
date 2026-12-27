@@ -1,10 +1,14 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api, errorMessage } from '../api/client'
 import type { Employee, Paged, RegisterRequest, RoleName, TransferCustomersResult, UpdateEmployeeRequest } from '../api/types'
 import { useAuth } from '../auth/useAuth'
 import { Icon } from '../components/icons'
-import { Avatar, Badge, ErrorBox, Field, Loading, Modal, PageHeader, Pagination, SearchBox } from '../components/ui'
+import {
+  Avatar, Badge, EmptyState, ErrorBox, Field, FilterChips, Modal, PageHeader, Pagination, SearchBox, SortableTh, TableSkeleton,
+} from '../components/ui'
+import type { ActiveFilter } from '../components/ui'
 import { useToast } from '../components/useToast'
 import { useApi } from '../hooks'
 import { roleLabel, rolesList } from '../labels'
@@ -16,19 +20,41 @@ const emptyRegister: RegisterRequest = {
 export default function Employees() {
   const { user, isAdmin, isManager, refreshProfile } = useAuth()
   const toast = useToast()
+  const [params, setParams] = useSearchParams()
 
-  const [page, setPage] = useState(1)
-  const [search, setSearch] = useState('')
-  const [activeFilter, setActiveFilter] = useState<'' | 'true' | 'false'>('')
+  const page = Math.max(1, Number(params.get('page') ?? '1') || 1)
+  const search = params.get('search') ?? ''
+  const activeFilter = (params.get('active') ?? '') as '' | 'true' | 'false'
+  const sortBy = params.get('sortBy') ?? 'code'
+  const sortDir = (params.get('sortDir') === 'desc' ? 'desc' : 'asc') as 'asc' | 'desc'
+
+  function updateParam(patch: Record<string, string | null>) {
+    const next = new URLSearchParams(params)
+    for (const [k, v] of Object.entries(patch)) {
+      if (!v) next.delete(k)
+      else next.set(k, v)
+    }
+    setParams(next, { replace: true })
+  }
+
+  function toggleSort(field: string) {
+    const nextDir = sortBy === field && sortDir === 'asc' ? 'desc' : 'asc'
+    updateParam({ sortBy: field, sortDir: nextDir, page: null })
+  }
 
   const list = useApi(
-    () => api<Paged<Employee>>('/api/employees', {
-      query: { page, pageSize: 15, search, isActive: isManager && activeFilter !== '' ? activeFilter === 'true' : undefined },
+    (signal) => api<Paged<Employee>>('/api/employees', {
+      query: {
+        page, pageSize: 15, search,
+        isActive: isManager && activeFilter !== '' ? activeFilter === 'true' : undefined,
+        sortBy, sortDir,
+      },
+      signal,
     }),
-    [page, search, activeFilter, isManager],
+    [page, search, activeFilter, sortBy, sortDir, isManager],
   )
   const allEmployees = useApi<Paged<Employee> | null>(
-    () => (isManager ? api<Paged<Employee>>('/api/employees', { query: { pageSize: 200 } }) : Promise.resolve(null)),
+    (signal) => (isManager ? api<Paged<Employee>>('/api/employees', { query: { pageSize: 200 }, signal }) : Promise.resolve(null)),
     [isManager],
   )
 
@@ -169,6 +195,18 @@ export default function Employees() {
     }
   }
 
+  const activeFilters: ActiveFilter[] = []
+  if (search) activeFilters.push({ key: 'search', label: `Tìm: "${search}"`, onRemove: () => updateParam({ search: null, page: null }) })
+  if (isManager && activeFilter) {
+    activeFilters.push({
+      key: 'active',
+      label: `Trạng thái: ${activeFilter === 'true' ? 'Đang hoạt động' : 'Đã vô hiệu hoá'}`,
+      onRemove: () => updateParam({ active: null, page: null }),
+    })
+  }
+  const hasFilters = activeFilters.length > 0
+  const clearAllFilters = () => updateParam({ search: null, active: null, page: null })
+
   return (
     <>
       <PageHeader title="Nhân viên & Tài khoản" subtitle="Quản lý đội ngũ kinh doanh, phân quyền, chuyển giao khách hàng và đặt lại mật khẩu">
@@ -182,23 +220,34 @@ export default function Employees() {
         )}
       </PageHeader>
 
-      <div className="toolbar">
-        <SearchBox placeholder="Tìm theo tên, mã NV, email…" value={search} onChange={(v) => { setSearch(v); setPage(1) }} />
-        {isManager && (
-          <select value={activeFilter} onChange={(e) => { setActiveFilter(e.target.value as '' | 'true' | 'false'); setPage(1) }}>
-            <option value="">Tất cả trạng thái</option>
-            <option value="true">Đang hoạt động</option>
-            <option value="false">Đã vô hiệu hoá</option>
-          </select>
-        )}
-      </div>
-
       {list.error && <ErrorBox message={list.error} />}
       <div className="card table-wrap">
-        {list.loading && !list.data ? <Loading /> : (
+        <div className="table-toolbar">
+          <div className="table-toolbar-row">
+            <SearchBox placeholder="Tìm theo tên, mã NV, email…" value={search} onChange={(v) => updateParam({ search: v || null, page: null })} />
+            {isManager && (
+              <select aria-label="Lọc trạng thái hoạt động" value={activeFilter} onChange={(e) => updateParam({ active: e.target.value || null, page: null })}>
+                <option value="">Tất cả trạng thái</option>
+                <option value="true">Đang hoạt động</option>
+                <option value="false">Đã vô hiệu hoá</option>
+              </select>
+            )}
+          </div>
+          <FilterChips filters={activeFilters} onClearAll={clearAllFilters} />
+        </div>
+
+        {list.loading && !list.data ? <TableSkeleton /> : (
           <div className="table-scroll"><table>
             <thead>
-              <tr><th>Mã NV</th><th>Nhân viên</th><th>Điện thoại</th><th>Phòng ban / Chức vụ</th><th>Vai trò</th><th>Trạng thái</th>{isManager && <th />}</tr>
+              <tr>
+                <SortableTh label="Mã NV" field="code" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                <SortableTh label="Nhân viên" field="fullName" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                <th>Điện thoại</th>
+                <SortableTh label="Phòng ban / Chức vụ" field="department" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                <th>Vai trò</th>
+                <th>Trạng thái</th>
+                {isManager && <th />}
+              </tr>
             </thead>
             <tbody>
               {list.data?.items.map((emp) => (
@@ -240,11 +289,21 @@ export default function Employees() {
                   )}
                 </tr>
               ))}
-              {list.data?.items.length === 0 && <tr><td colSpan={isManager ? 7 : 6} className="empty">Không có nhân viên nào phù hợp.</td></tr>}
+              {list.data?.items.length === 0 && (
+                <tr>
+                  <td colSpan={isManager ? 7 : 6} className="empty">
+                    <EmptyState
+                      message={hasFilters ? 'Không có nhân viên nào phù hợp.' : 'Chưa có nhân viên nào.'}
+                      actionLabel={hasFilters ? 'Xoá bộ lọc' : (isAdmin ? 'Tạo tài khoản' : undefined)}
+                      onAction={hasFilters ? clearAllFilters : (isAdmin ? openRegister : undefined)}
+                    />
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table></div>
         )}
-        {list.data && <Pagination page={list.data.page} totalPages={list.data.totalPages} total={list.data.totalCount} onChange={setPage} />}
+        {list.data && <Pagination page={list.data.page} totalPages={list.data.totalPages} total={list.data.totalCount} onChange={(p) => updateParam({ page: String(p) })} />}
       </div>
 
       {editing && (
@@ -353,7 +412,14 @@ export default function Employees() {
             <div className="form-grid">
               <div className="span2">
                 <Field label="Từ nhân viên *">
-                  <select required value={transfer.fromId} onChange={(e) => setTransfer({ ...transfer, fromId: e.target.value })}>
+                  <select
+                    required
+                    value={transfer.fromId}
+                    onChange={(e) => {
+                      const nextFrom = e.target.value
+                      setTransfer({ ...transfer, fromId: nextFrom, toId: transfer.toId === nextFrom ? '' : transfer.toId })
+                    }}
+                  >
                     <option value="">— Chọn nhân viên chuyển giao —</option>
                     {allEmployees.data?.items.map((emp) => <option key={emp.id} value={emp.id}>{emp.fullName} ({emp.code})</option>)}
                   </select>

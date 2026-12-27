@@ -87,9 +87,13 @@ public class CrmMaintenanceWorker(
             });
         }
 
-        // 2. Tự chuyển đợt thanh toán quá hạn (sau khi kết thúc ngày DueDate)
+        // 2. Tự chuyển đợt thanh toán quá hạn (sau khi kết thúc ngày DueDate, bỏ qua HĐ Nháp/Chấm dứt/đã xoá)
         var overduePayments = await db.ContractPayments
-            .Where(p => p.Status == PaymentStatus.Pending && p.DueDate < todayStart)
+            .Where(p => p.Status == PaymentStatus.Pending
+                        && p.DueDate < todayStart
+                        && !p.Contract.IsDeleted
+                        && p.Contract.Status != ContractStatus.Draft
+                        && p.Contract.Status != ContractStatus.Terminated)
             .ToListAsync(ct);
 
         foreach (var p in overduePayments)
@@ -97,30 +101,54 @@ public class CrmMaintenanceWorker(
             p.Status = PaymentStatus.Overdue;
         }
 
-        if (expiredQuotes.Count > 0 || overduePayments.Count > 0)
+        // 2b. Dọn RefreshToken đã hết hạn hoặc thu hồi quá 30 ngày
+        var tokenCutoff = now.AddDays(-30);
+        var staleTokens = await db.RefreshTokens
+            .Where(t => (t.RevokedAt != null && t.RevokedAt < tokenCutoff) || t.ExpiresAt < tokenCutoff)
+            .Take(500)
+            .ToListAsync(ct);
+        if (staleTokens.Count > 0)
+            db.RefreshTokens.RemoveRange(staleTokens);
+
+        if (expiredQuotes.Count > 0 || overduePayments.Count > 0 || staleTokens.Count > 0)
         {
             await db.SaveChangesAsync(ct);
-            logger.LogInformation("CrmMaintenanceWorker: {Quotes} báo giá hết hạn, {Payments} đợt thanh toán quá hạn.",
-                expiredQuotes.Count, overduePayments.Count);
+            if (expiredQuotes.Count > 0 || overduePayments.Count > 0)
+            {
+                logger.LogInformation("CrmMaintenanceWorker: {Quotes} báo giá hết hạn, {Payments} đợt thanh toán quá hạn.",
+                    expiredQuotes.Count, overduePayments.Count);
 
-            if (realtime is not null)
-                await realtime.NotifyAllAsync("NotificationUpdated", new { reason = "maintenance" }, ct);
+                if (realtime is not null)
+                    await realtime.NotifyAllAsync("NotificationUpdated", new { reason = "maintenance" }, ct);
+            }
         }
 
-        // 3. Nhắc việc qua email mỗi ngày theo từng nhân viên (1 người lỗi không làm mất nhắc việc của người còn lại)
+        // 3. Nhắc việc buổi sáng qua email cho từng nhân viên đang hoạt động (chống gửi lặp kể cả khi restart server)
         var remindersSent = 0;
-        var today = BusinessTime.ToVietnamDate(now);
+        var nowVn = BusinessTime.ToVietnamTime(now);
+        var today = DateOnly.FromDateTime(nowVn);
         if (_reminderDate != today)
         {
             _reminderDate = today;
             _remindedEmployeesToday.Clear();
         }
 
-        if (config.GetValue("BackgroundJobs:SendDailyReminders", true))
+        var reminderHour = Math.Clamp(config.GetValue("BackgroundJobs:ReminderHourVietnam", 7), 0, 23);
+        if (config.GetValue("BackgroundJobs:SendDailyReminders", true) && nowVn.Hour >= reminderHour && emailSender.IsConfigured)
         {
+            var dayCode = today.ToString("yyyy-MM-dd");
+            var alreadyLoggedToday = (await db.AuditLogs
+                .Where(l => l.Action == "DailyReminder" && l.EntityType == "Employee" && l.EntityCode == dayCode && l.EntityId != null)
+                .Select(l => l.EntityId!)
+                .ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             var tomorrow = todayStart.AddDays(1);
             var dueActivities = await db.Activities
-                .Where(a => a.Status == ActivityStatus.Planned && a.DueDate < tomorrow && a.AssignedToId != null)
+                .Where(a => a.Status == ActivityStatus.Planned
+                            && a.DueDate < tomorrow
+                            && a.AssignedToId != null
+                            && a.AssignedTo != null
+                            && a.AssignedTo.IsActive)
                 .Select(a => new
                 {
                     EmployeeId = a.AssignedToId!.Value,
@@ -134,7 +162,8 @@ public class CrmMaintenanceWorker(
 
             foreach (var group in dueActivities.GroupBy(x => new { x.EmployeeId, x.EmployeeEmail, x.EmployeeName }))
             {
-                if (_remindedEmployeesToday.Contains(group.Key.EmployeeId)) continue;
+                var empIdStr = group.Key.EmployeeId.ToString();
+                if (_remindedEmployeesToday.Contains(group.Key.EmployeeId) || alreadyLoggedToday.Contains(empIdStr)) continue;
                 if (string.IsNullOrWhiteSpace(group.Key.EmployeeEmail)) continue;
 
                 var rows = string.Join("", group.OrderBy(x => x.DueDate).Select(a =>
@@ -143,8 +172,8 @@ public class CrmMaintenanceWorker(
                     $"({BusinessTime.FormatDateTime(a.DueDate)})</li>"));
 
                 var html = $"""
-                    <div style="font-family:sans-serif;line-height:1.6">
-                      <h3>Nhắc việc NovaCRM hôm nay ({today:dd/MM/yyyy})</h3>
+                    <div style="font-family:'Be Vietnam Pro','Segoe UI',Arial,sans-serif;line-height:1.6;color:#0f172a">
+                      <h3 style="color:#0f766e">Nhắc việc NovaCRM hôm nay ({today:dd/MM/yyyy})</h3>
                       <p>Xin chào <strong>{System.Net.WebUtility.HtmlEncode(group.Key.EmployeeName)}</strong>, bạn có {group.Count()} công việc cần xử lý:</p>
                       <ul>{rows}</ul>
                     </div>
@@ -154,6 +183,17 @@ public class CrmMaintenanceWorker(
                 {
                     await emailSender.SendAsync(group.Key.EmployeeEmail, $"[NovaCRM] Bạn có {group.Count()} lịch chăm sóc cần xử lý", html, ct);
                     _remindedEmployeesToday.Add(group.Key.EmployeeId);
+                    db.AuditLogs.Add(new AuditLog
+                    {
+                        UserName = "Hệ thống (Worker)",
+                        Action = "DailyReminder",
+                        EntityType = "Employee",
+                        EntityId = empIdStr,
+                        EntityCode = dayCode,
+                        Summary = $"Gửi email nhắc {group.Count()} lịch chăm sóc cho {group.Key.EmployeeName}",
+                        CreatedAt = now
+                    });
+                    await db.SaveChangesAsync(ct);
                     remindersSent++;
                 }
                 catch (Exception ex)

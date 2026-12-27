@@ -42,6 +42,7 @@ public class ChangeQuoteStatusRequest
 public class QuoteApprovalDecisionRequest
 {
     [StringLength(1000)] public string? Note { get; set; }
+    public string? RowVersion { get; set; }
 }
 
 public class SendQuoteEmailRequest
@@ -74,6 +75,7 @@ public interface IQuoteService
     Task<QuoteDetail> SubmitForApprovalAsync(Guid id, CancellationToken ct = default);
     Task<QuoteDetail> ApproveAsync(Guid id, QuoteApprovalDecisionRequest request, CancellationToken ct = default);
     Task<QuoteDetail> RejectApprovalAsync(Guid id, QuoteApprovalDecisionRequest request, CancellationToken ct = default);
+    Task<QuoteDetail> CloneAsync(Guid id, CancellationToken ct = default);
     Task SendToCustomerEmailAsync(Guid id, SendQuoteEmailRequest request, CancellationToken ct = default);
     Task DeleteAsync(Guid id, CancellationToken ct = default);
 }

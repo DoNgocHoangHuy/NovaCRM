@@ -8,10 +8,13 @@ import { ErrorBox, Loading } from './ui'
 import { useConfirm } from './useConfirm'
 import { useToast } from './useToast'
 
+const sizeFmt1 = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 })
+const sizeFmt2 = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 })
+
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  if (bytes < 1024 * 1024) return `${sizeFmt1.format(bytes / 1024)} KB`
+  return `${sizeFmt2.format(bytes / (1024 * 1024))} MB`
 }
 
 export function AttachmentsPanel({ entityType, entityId, category = 'Document' }: {
@@ -108,7 +111,7 @@ export function AttachmentsPanel({ entityType, entityId, category = 'Document' }
                 >
                   <Icon name="download" size={14} /> Tải về
                 </button>
-                <button type="button" className="btn small danger" onClick={() => void remove(a)}>
+                <button type="button" className="btn small danger" aria-label={`Xoá tệp ${a.fileName}`} title="Xoá tệp" onClick={() => void remove(a)}>
                   <Icon name="trash" size={14} />
                 </button>
               </div>

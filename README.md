@@ -8,33 +8,35 @@
 
 | Phân hệ | Chức năng nổi bật |
 |---|---|
-| **Tổng quan (Dashboard)** | KPI doanh thu tháng vs chỉ tiêu, tăng trưởng, pipeline có trọng số, tỷ lệ chốt thắng, phân bố nguồn & trạng thái khách hàng, top nhân viên, lịch sắp tới |
-| **Khách hàng 360°** | Hồ sơ 360° gồm Thông tin chung, CRUD Người liên hệ, Cơ hội, Báo giá, Hợp đồng, **Dòng thời gian hợp nhất (Unified Timeline)**, **Ghi chú nội bộ + `@mention`**, **Đính kèm tài liệu** (PDF/Office/Ảnh); lọc URL-sync (`useSearchParams`), sắp xếp cột, **Bulk Actions**, **Nhập CSV** (chống trùng Email/MST) & **Xuất CSV** |
+| **Tổng quan (Dashboard)** | KPI doanh thu tháng (theo giờ Việt Nam UTC+7) vs chỉ tiêu, tăng trưởng, pipeline có trọng số, tỷ lệ chốt thắng, phân bố nguồn & trạng thái khách hàng, top nhân viên, tách riêng tab **Lịch sắp tới** và **Quá hạn** |
+| **Khách hàng 360°** | Hồ sơ 360° gồm Thông tin chung, CRUD Người liên hệ, Cơ hội, Báo giá, Hợp đồng, **Dòng thời gian hợp nhất (Unified Timeline)**, **Ghi chú nội bộ + `@mention`**, **Đính kèm tài liệu** (PDF/Office/Ảnh); lọc URL-sync (`useSearchParams`) kèm Filter Chips, sắp xếp cột, **Bulk Actions**, **Nhập CSV** (chống trùng Email/MST) & **Xuất CSV** |
 | **Cơ hội bán hàng (Pipeline)** | **Kanban kéo-thả** 6 giai đoạn (hỗ trợ cả nút chuyển nhanh trên mobile) + chế độ **Danh sách**; **Async Searchable Combobox** chọn khách hàng không giới hạn số lượng; chốt Thắng tự nâng hạng KH, chốt Thất bại bắt buộc nhập lý do; đồng bộ real-time qua **SignalR** |
-| **Báo giá (Quotes)** | Tạo dòng hàng gắn danh mục sản phẩm, tự tính chiết khấu & VAT; **Domain State Machine** chặt chẽ (`Draft → PendingApproval/Sent → Accepted/Rejected/Expired`); **Quy trình phê duyệt chiết khấu > 15%** (Manager/Admin duyệt/từ chối); **gửi báo giá trực tiếp qua Email SMTP**; chuyển đổi 1 chạm thành Hợp đồng; **In / Xuất PDF** có đọc số tiền bằng chữ |
-| **Hợp đồng & Công nợ (Contracts)** | Vòng đời chặt chẽ (`Draft → Active → Completed/Terminated/Expired`), chống ghi đè `SignedDate` khi đang hiệu lực, **unique index chống tạo trùng hợp đồng từ cùng 1 báo giá**; quản lý **Đợt thanh toán / Công nợ** (tổng các đợt không vượt giá trị hợp đồng, theo dõi đã thu / còn nợ / quá hạn); đính kèm bản scan hợp đồng; **In / Xuất PDF** & xuất CSV |
-| **Lịch chăm sóc (Activities)** | Chế độ **Danh sách** và **Lịch tháng (Calendar)**; Bulk hoàn thành/xoá; cảnh báo quá hạn, nhắc việc qua email mỗi sáng |
+| **Báo giá (Quotes)** | Tạo dòng hàng gắn danh mục sản phẩm đang kinh doanh, tự tính chiết khấu & VAT; **Domain State Machine** chặt chẽ (`Draft → PendingApproval/Sent → Accepted/Rejected/Expired`); **Quy trình phê duyệt chiết khấu > 15% hoặc tổng ≥ 500 triệu** (khoá sửa khi chờ duyệt, kiểm tra `RowVersion` khi duyệt/từ chối, thông báo kết quả lại cho Sales); **Nhân bản báo giá (Clone)**; **gửi báo giá trực tiếp qua Email SMTP**; chuyển đổi 1 chạm thành Hợp đồng; **In / Xuất PDF** có đọc số tiền bằng chữ |
+| **Hợp đồng & Công nợ (Contracts)** | Vòng đời chặt chẽ (`Draft → PendingSignature/Active/Terminated`, `Active → Completed/Terminated`), chống ghi đè `SignedDate` khi đang hiệu lực, **unique index chống tạo trùng hợp đồng từ cùng 1 báo giá**; quản lý **Đợt thanh toán / Công nợ** (tổng các đợt không vượt giá trị hợp đồng, theo dõi đã thu / còn nợ / quá hạn theo ngày VN UTC+7); đính kèm bản scan hợp đồng; **In / Xuất PDF** & xuất CSV |
+| **Lịch chăm sóc (Activities)** | Chế độ **Danh sách** và **Lịch tháng (Calendar)** đồng bộ múi giờ Việt Nam; Bulk hoàn thành/xoá; cảnh báo quá hạn, nhắc việc qua email buổi sáng (tự chống gửi trùng qua `AuditLog`) |
 | **Sản phẩm & Dịch vụ** | Danh mục sản phẩm/gói dịch vụ dùng chung cho báo giá, CRUD & Bulk Delete cho Admin/Manager |
-| **KPI Nhân viên** | So sánh doanh thu thực tế vs chỉ tiêu tháng, đặt chỉ tiêu (Manager/Admin), **biểu đồ & bảng KPI 12 tháng** |
-| **Báo cáo & Thống kê** | Doanh thu 12 tháng (tổng hợp trực tiếp tại SQL), **Phễu chuyển đổi**, doanh thu theo ngành nghề, phân bố thành phố, Top sản phẩm, hợp đồng sắp hết hạn 60 ngày, **xuất CSV (UTF-8 BOM, chống CSV Formula Injection)** |
-| **Nhân viên & Phân quyền** | Hồ sơ + **upload ảnh đại diện**, tạo tài khoản (Admin), đổi vai trò, vô hiệu hoá đồng bộ thu hồi JWT ngay lập tức (qua `SecurityStamp`), chặn Manager sửa/khoá Admin, **chuyển giao khách hàng hàng loạt**, **Quên mật khẩu qua Email** & **Admin đặt lại mật khẩu** |
-| **Nhật ký hệ thống (Audit Log)** | Ghi nhận tự động tại `DbContext` kèm **diff JSON `OldValues` → `NewValues` & `ChangedFields`** cho mọi thao tác nghiệp vụ và bảo mật |
-| **Thùng rác (Recycle Bin)** | Xem, lọc, tìm kiếm, **khôi phục có kiểm tra bản ghi cha** (Admin/Manager) hoặc **xoá vĩnh viễn** (chỉ Admin) các bản ghi đã xoá mềm (hỗ trợ xoá mềm cascade khi xoá Khách hàng) |
-| **Tiện ích & UX** | **Tìm kiếm `Ctrl+K`** và **Chuông thông báo** mở **deep-link** trực tiếp đúng bản ghi (`?open=<id>`); **SignalR real-time** cập nhật chuông & Kanban; **Mobile Drawer** responsive; **React Error Boundary**, trang `403`/`404`, `AbortController` & debounce |
+| **KPI Nhân viên** | So sánh doanh thu thực tế vs chỉ tiêu tháng (theo giờ VN UTC+7), đặt chỉ tiêu (Manager/Admin), **biểu đồ & bảng KPI 12 tháng** |
+| **Báo cáo & Thống kê** | Doanh thu 12 tháng, **Phễu chuyển đổi**, doanh thu theo ngành nghề, phân bố thành phố, Top sản phẩm lọc theo năm, hợp đồng sắp hết hạn 60 ngày (bấm mở trực tiếp), **xuất CSV (UTF-8 BOM, chống CSV Formula Injection)** |
+| **Nhân viên & Phân quyền** | Hồ sơ + **upload ảnh đại diện** (endpoint ảnh chuyên biệt có kiểm tra magic bytes), tạo tài khoản (Admin), đổi vai trò (có ghi AuditLog), vô hiệu hoá đồng bộ thu hồi JWT & ngắt SignalR tức thì (`SecurityStamp` + sự kiện `SessionRevoked`), chặn Manager sửa/khoá Admin, **chuyển giao khách hàng hàng loạt**, **Quên mật khẩu qua Email** & **Admin đặt lại mật khẩu** |
+| **Nhật ký hệ thống (Audit Log)** | Ghi nhận tự động tại `DbContext` kèm **diff JSON `OldValues` → `NewValues` & `ChangedFields`** cho mọi thao tác nghiệp vụ, đổi vai trò và đổi mật khẩu |
+| **Thùng rác (Recycle Bin)** | Xem, lọc, tìm kiếm, **khôi phục có kiểm tra bản ghi cha** (Admin/Manager, khôi phục kèm Người liên hệ & Ghi chú khi khôi phục Khách hàng) hoặc **xoá vĩnh viễn** (chỉ Admin, bảo vệ toàn vẹn khoá ngoại trả `409 Conflict` thay vì lỗi 500) |
+| **Tiện ích & UX** | Giao diện **Be Vietnam Pro + Xanh ngọc `#0f766e` + Dark Mode**; bảng thống nhất có **Filter Chips**, **TableSkeleton** và **EmptyState**; **Tìm kiếm `Ctrl+K`** và **Chuông thông báo** (có nút đánh dấu đã đọc) mở **deep-link** (`?open=<id>`); **SignalR real-time**; **Mobile Drawer** responsive; **React Error Boundary**, trang `403`/`404`, `AbortController` & debounce |
 
 ---
 
 ## Công nghệ & Bảo mật
 
-- **Backend**: .NET 10, ASP.NET Core Web API, Entity Framework Core 10, SQL Server, ASP.NET Core Identity, **SignalR**, `BackgroundService` (`CrmMaintenanceWorker`), MailKit/SMTP, Serilog + Correlation ID, Health Checks kết nối SQL Server thực tế (`/health`), OpenAPI + Scalar (`/docs`), xUnit + `WebApplicationFactory` (hỗ trợ cả SQLite lẫn SQL Server thật qua `TEST_SQLSERVER_CONNECTION`).
+- **Backend**: .NET 10, ASP.NET Core Web API, Entity Framework Core 10, SQL Server, ASP.NET Core Identity, **SignalR**, `BackgroundService` (`CrmMaintenanceWorker`), SMTP (`System.Net.Mail`), Serilog + Correlation ID, Health Checks kết nối SQL Server thực tế (`/health`), OpenAPI + Scalar (`/docs`), xUnit + `WebApplicationFactory` (hỗ trợ cả SQLite lẫn SQL Server thật qua `TEST_SQLSERVER_CONNECTION`).
 - **Bảo mật nâng cao**:
-  - `AccessToken` giữ trong bộ nhớ JS (không lưu `localStorage`); `RefreshToken` lưu trong **Cookie `HttpOnly + Secure + SameSite=Strict`** có xoay vòng & phát hiện tái sử dụng (Reuse Detection).
-  - Xác thực `SecurityStamp` (`sstamp` claim) + `IsActive` trong `JwtBearerEvents.OnTokenValidated` — thu hồi JWT tức thì khi khoá tài khoản, đổi vai trò hoặc đổi/đặt lại mật khẩu.
-  - Rate Limiting phân vùng theo `RemoteIpAddress` thực (chỉ tin `X-Forwarded-For` từ `Proxy:KnownProxies` / `Proxy:KnownNetworks` đã cấu hình).
+  - `AccessToken` giữ trong bộ nhớ JS (không lưu `localStorage`); `RefreshToken` lưu trong **Cookie `HttpOnly + SameSite=Strict`** (tự động gắn `Secure` trên HTTPS hoặc khi cấu hình `Auth:RequireHttpsCookie`) có xoay vòng & phát hiện tái sử dụng token đã thu hồi (Reuse Detection).
+  - Xác thực `SecurityStamp` (`sstamp` claim) + `IsActive` trong `JwtBearerEvents.OnTokenValidated` kết hợp đẩy sự kiện `SessionRevoked` qua SignalR — thu hồi phiên tức thì khi khoá tài khoản, đổi vai trò hoặc đặt lại mật khẩu.
+  - Đổi mật khẩu tự thân thu hồi mọi thiết bị cũ và cấp phiên mới liền mạch cho thiết bị hiện tại.
+  - Rate Limiting phân vùng theo `RemoteIpAddress` thực (chỉ tin `X-Forwarded-For` từ `Proxy:KnownProxies` / `Proxy:KnownNetworks` đã cấu hình), kèm header `Retry-After`.
   - Link đặt lại mật khẩu dùng `App:PublicBaseUrl` cố định (chống Host/Origin header poisoning), không bao giờ trả reset token ra HTTP response.
-  - **Optimistic Concurrency bắt buộc** (`[Timestamp] RowVersion` trên mọi `BaseEntity`, trả `409 Conflict` khi xung đột).
+  - Kiểm tra magic bytes tệp tải lên, RBAC cho tài liệu đính kèm, `@mention` và sự kiện SignalR theo nhóm quyền/người phụ trách.
+  - **Optimistic Concurrency** (`[Timestamp] RowVersion` trên mọi `BaseEntity`, trả `409 Conflict` khi xung đột).
   - **Filtered Unique Indexes** ở DB cho `Customer.Email`, `Customer.TaxCode`, `Contract.QuoteId`.
-  - Nginx cấu hình **Security Headers** (`CSP`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), container chạy non-root kèm `HEALTHCHECK`.
+  - Nginx cấu hình **Security Headers** (`CSP` không dùng `'unsafe-inline'` cho script SPA, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), container chạy non-root kèm `HEALTHCHECK`.
 - **Frontend**: React 19, TypeScript, Vite 8, React Router 7, Recharts 3, `@microsoft/signalr`, Vitest + React Testing Library, Oxlint, Code-Splitting (`React.lazy`).
 - **CI/CD**: GitHub Actions (`.github/workflows/ci.yml`) tự chạy build, kiểm tra lỗ hổng NuGet (fail nếu có cảnh báo), test SQLite, integration test trên **SQL Server 2022 service container**, và frontend lint + test + build.
 
@@ -45,29 +47,30 @@
 ```text
 NovaCRM/
 ├── backend/
-│   ├── NovaCRM.Domain/          # Entities, Enums, State Machines (Quote/Contract/Opportunity)
-│   ├── NovaCRM.Application/     # DTOs, Services, Interfaces, Approval & Business Rules
-│   ├── NovaCRM.Infrastructure/  # EF Core, Migrations, Identity, JWT, SMTP, Storage, Worker, Seeder
-│   ├── NovaCRM.API/             # Controllers, SignalR Hub, Middleware, RateLimit, Program.cs
-│   ├── NovaCRM.Tests/           # xUnit Domain Unit Tests & API Integration Tests
+│   ├── NovaCRM.Domain/          # Entities, Enums, State Machines (Quote/Contract/Opportunity/Activity)
+│   ├── NovaCRM.Application/     # DTOs, Services, BusinessTime (UTC+7), Interfaces, Approval & RBAC Rules
+│   ├── NovaCRM.Infrastructure/  # EF Core, Migrations, Identity, JWT, SMTP, LocalFileStorage, Worker, Seeder
+│   ├── NovaCRM.API/             # Controllers, SignalR Hub, GlobalExceptionHandler, RateLimit, Program.cs
+│   ├── NovaCRM.Tests/           # xUnit Domain Unit Tests & API Integration Tests (71 tests)
 │   ├── Dockerfile               # Non-root .NET 10 runtime + HEALTHCHECK
 │   └── .dockerignore
 ├── frontend/
 │   ├── src/
 │   │   ├── api/                 # HTTP client (in-memory token, cookie refresh, AbortController)
 │   │   ├── auth/                # AuthContext, ProtectedRoute, 403/404
-│   │   ├── components/          # Layout (Ctrl+K, Bell, SignalR, Mobile Drawer), AsyncCombobox, ErrorBoundary
+│   │   ├── components/          # Layout (Ctrl+K, Bell, SignalR, Mobile Drawer), AsyncCombobox, Notes, Attachments
 │   │   ├── pages/               # 12+ trang nghiệp vụ lazy-loaded (kèm RecycleBin, Forgot/Reset Password)
-│   │   ├── test/                # Vitest unit & page integration tests
-│   │   └── utils/               # Mẫu in PDF, đọc tiền bằng chữ, formatters
+│   │   ├── styles/              # Design system chia module (tokens, layout, controls, surfaces, features, login, responsive)
+│   │   ├── test/                # Vitest unit & page integration tests (18 tests)
+│   │   └── utils/               # Mẫu in PDF, đọc tiền bằng chữ, formatters (vi-VN + UTC+7)
 │   ├── nginx.conf               # Reverse proxy + WebSocket SignalR + Security Headers + CSP /docs
 │   ├── Dockerfile               # nginx-unprivileged (port 8080) + HEALTHCHECK
 │   └── .dockerignore
 ├── docs/
-│   └── ARCHITECTURE.md          # Kiến trúc, ERD đầy đủ, ma trận RBAC, danh mục API, kịch bản bảo vệ
+│   └── ARCHITECTURE.md          # Kiến trúc, ERD chính xác theo code, ma trận RBAC, danh mục API, kịch bản bảo vệ
 ├── .github/workflows/ci.yml     # CI: Backend + SQL Server 2022 Integration Tests + Frontend
 ├── docker-compose.yml           # Production-first compose (SQL Server nội bộ + API + Nginx)
-├── .env.example                 # Mẫu biến môi trường (Production mặc định, SEED_DEMO_DATA=false)
+├── .env.example                 # Mẫu biến môi trường (Production mặc định, SEED_DEMO_DATA=false, VITE_DEMO=false)
 └── .gitignore
 ```
 
@@ -77,7 +80,9 @@ NovaCRM/
 
 ### Cách 1: Chạy trực tiếp trên máy (Development)
 
-**Yêu cầu**: .NET 10 SDK, Node.js 20+, SQL Server (Express hoặc LocalDB).
+**Yêu cầu**: .NET 10 SDK, Node.js 22+, SQL Server (SQLEXPRESS hoặc LocalDB).
+
+> Mặc định `backend/NovaCRM.API/appsettings.Development.json` kết nối tới `Server=localhost\SQLEXPRESS`. Nếu máy bạn dùng Visual Studio LocalDB, chỉ cần đổi `ConnectionStrings:DefaultConnection` sang `Server=(localdb)\mssqllocaldb;Database=NovaCRM;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=true` (hoặc đặt qua `dotnet user-secrets`).
 
 ```bash
 # 1. Chạy Backend (môi trường Development tự migrate DB + seed dữ liệu demo)
@@ -87,18 +92,18 @@ dotnet run --project NovaCRM.API
 # Health check: http://localhost:5273/health
 # API Docs:     http://localhost:5273/docs
 
-# 2. Chạy Frontend (mở terminal mới)
+# 2. Chạy Frontend (mở terminal mới; .env.development đã bật sẵn VITE_DEMO=true)
 cd frontend
 npm install
 npm run dev
 # Web chạy tại: http://localhost:5173
 ```
 
-> **Lưu ý khi thử Quên mật khẩu ở Development**: Hệ thống không trả token reset qua API response. Khi SMTP chưa cấu hình, đường link đặt lại mật khẩu được ghi trực tiếp ra console/log của backend để kiểm thử an toàn.
+> **Lưu ý khi thử Quên mật khẩu ở Development**: Hệ thống không trả token reset qua API response. Khi SMTP chưa cấu hình, đường link đặt lại mật khẩu được ghi trực tiếp ra console/log của backend để kiểm thử an toàn. Để gửi email thật qua Gmail/SMTP trong dev, hãy lưu `Smtp:Host`, `Smtp:Port`, `Smtp:EnableSsl`, `Smtp:Username`, `Smtp:Password`, `Smtp:FromEmail` bằng `dotnet user-secrets`.
 
 ### Cách 2: Chạy bằng Docker Compose (Production-ready)
 
-Mặc định `docker-compose.yml` chạy ở chế độ **`Production`**, **không** publish cổng SQL Server `1433` ra ngoài host và **không** tự seed tài khoản demo (`SEED_DEMO_DATA=false`).
+Mặc định `docker-compose.yml` chạy ở chế độ **`Production`**, **không** publish cổng SQL Server `1433` ra ngoài host, **không** tự seed tài khoản demo (`SEED_DEMO_DATA=false`) và **không** đưa mật khẩu demo vào bundle frontend (`VITE_DEMO=false`).
 
 ```bash
 # 1. Tạo file .env từ mẫu và điền mật khẩu SA + JWT secret mạnh (>= 32 ký tự)
@@ -106,7 +111,9 @@ cp .env.example .env
 
 # (Tuỳ chọn khi trình diễn/demo) Bật trong .env:
 #   SEED_DEMO_DATA=true
+#   VITE_DEMO=true
 #   ENABLE_DOCS=true
+# (Tuỳ chọn gửi email thật qua Gmail SMTP) Điền SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM_EMAIL trong .env
 
 # 2. Build & khởi chạy toàn bộ stack (SQL Server + API + Nginx)
 docker compose up --build -d
@@ -132,24 +139,24 @@ docker compose up --build -d
 ## Kiểm thử & Kiểm tra chất lượng mã nguồn
 
 ```bash
-# Backend: kiểm tra lỗ hổng NuGet, build & chạy toàn bộ Unit + Integration Tests
+# Backend: kiểm tra lỗ hổng NuGet, build & chạy toàn bộ 71 Unit + Integration Tests
 cd backend
 dotnet list NovaCRM.slnx package --vulnerable --include-transitive
-dotnet test NovaCRM.slnx --verbosity normal
+dotnet test NovaCRM.slnx -c Release --verbosity normal
 
 # Chạy Integration Tests với SQL Server thật (tuỳ chọn):
 # TEST_SQLSERVER_CONNECTION="Server=localhost,1433;Database=NovaCRM_Test;User Id=sa;Password=...;TrustServerCertificate=True;" dotnet test NovaCRM.slnx
 
-# Frontend: lint, Vitest unit + page tests & TypeScript/Vite production build
+# Frontend: lint, 18 Vitest unit + page tests & TypeScript/Vite production build
 cd frontend
 npm run lint
-npm run test
+npm test -- --run
 npm run build
 ```
 
 ## Đóng gói mã nguồn sạch
 
-Repository đã cấu hình sẵn `.gitignore` (root), `backend/.dockerignore` và `frontend/.dockerignore` để loại bỏ hoàn toàn `bin/`, `obj/`, `node_modules/`, `dist/`, `.env` và `uploads/`. Khi đóng gói nộp bài, chỉ nén mã nguồn (hoặc dùng `git archive -o NovaCRM-src.zip HEAD`) để gói nộp gọn nhẹ (< 2 MB) và build Docker mượt trên mọi hệ điều hành.
+Repository đã cấu hình sẵn `.gitignore` (root), `backend/.dockerignore` và `frontend/.dockerignore` để loại bỏ hoàn toàn `bin/`, `obj/`, `node_modules/`, `dist/`, `.env` và `uploads/`. Khi đóng gói nộp bài, chỉ nén mã nguồn (hoặc dùng `git archive -o NovaCRM-src.zip HEAD`) để gói nộp gọn nhẹ và build Docker mượt trên mọi hệ điều hành.
 
 ---
 

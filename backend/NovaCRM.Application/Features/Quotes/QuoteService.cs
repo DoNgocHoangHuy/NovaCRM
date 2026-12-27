@@ -69,7 +69,7 @@ public class QuoteService(
         var items = await BuildItemsAsync(request.Items, ct);
 
         var quote = new Quote { Code = CodeGenerator.New("BG"), Status = QuoteStatus.Draft };
-        ApplyHeader(quote, request);
+        ApplyHeader(quote, request, isCreate: true);
         quote.Items = items;
         quote.ApplyTotals(items, settings.QuoteApprovalDiscountThreshold, settings.QuoteApprovalAmountThreshold);
 
@@ -83,22 +83,27 @@ public class QuoteService(
         var quote = await Visible().FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException("báo giá", id);
 
-        if (quote.Status is not (QuoteStatus.Draft or QuoteStatus.PendingApproval))
-            throw new DomainException("Chỉ có thể chỉnh sửa báo giá ở trạng thái Nháp hoặc Chờ duyệt.");
+        if (quote.Status != QuoteStatus.Draft)
+            throw new DomainException("Chỉ có thể chỉnh sửa báo giá ở trạng thái Nháp. Báo giá đang chờ duyệt cần được quản lý trả về trước khi sửa.");
 
         db.SetOriginalRowVersion(quote, request.RowVersion);
         await ValidateLinksAsync(request, ct);
         var newItems = await BuildItemsAsync(request.Items, ct);
 
         var oldItems = await db.QuoteItems.Where(i => i.QuoteId == id).ToListAsync(ct);
+        var oldItemsSummary = string.Join("; ", oldItems.OrderBy(i => i.CreatedAt)
+            .Select(i => $"{i.Description} x{BusinessTime.FormatNumber(i.Quantity)} ({BusinessTime.FormatMoney(i.UnitPrice)}, CK {BusinessTime.FormatPercent(i.DiscountPercent)})"));
+        var newItemsSummary = string.Join("; ", newItems
+            .Select(i => $"{i.Description} x{BusinessTime.FormatNumber(i.Quantity)} ({BusinessTime.FormatMoney(i.UnitPrice)}, CK {BusinessTime.FormatPercent(i.DiscountPercent)})"));
+
         db.QuoteItems.RemoveRange(oldItems);
         foreach (var item in newItems) item.QuoteId = id;
         db.QuoteItems.AddRange(newItems);
 
-        ApplyHeader(quote, request);
+        ApplyHeader(quote, request, isCreate: false);
         quote.ApplyTotals(newItems, settings.QuoteApprovalDiscountThreshold, settings.QuoteApprovalAmountThreshold);
 
-        // Chỉnh sửa lại báo giá → đưa về Nháp để duyệt lại nếu vượt ngưỡng
+        // Chỉnh sửa lại báo giá → đưa về chưa duyệt để duyệt lại nếu vượt ngưỡng
         if (quote.RequiresApproval && quote.ApprovalStatus == QuoteApprovalStatus.Approved)
         {
             quote.ApprovalStatus = QuoteApprovalStatus.None;
@@ -107,8 +112,24 @@ public class QuoteService(
             quote.ApprovedAt = null;
             quote.ApprovalNote = null;
         }
-        if (quote.Status == QuoteStatus.PendingApproval && !quote.RequiresApproval)
-            quote.Status = QuoteStatus.Draft;
+
+        if (!string.Equals(oldItemsSummary, newItemsSummary, StringComparison.Ordinal))
+        {
+            db.AuditLogs.Add(new AuditLog
+            {
+                UserId = user.UserId,
+                UserName = user.FullName ?? "Người dùng",
+                Action = "Updated",
+                EntityType = "Quote",
+                EntityId = quote.Id.ToString(),
+                EntityCode = quote.Code,
+                Summary = $"Cập nhật dòng hàng báo giá {quote.Code}",
+                OldValues = System.Text.Json.JsonSerializer.Serialize(new { Items = oldItemsSummary }),
+                NewValues = System.Text.Json.JsonSerializer.Serialize(new { Items = newItemsSummary }),
+                ChangedFields = "Items",
+                CreatedAt = DateTime.UtcNow
+            });
+        }
 
         await db.SaveChangesAsync(ct);
         return await GetByIdAsync(id, ct);
@@ -118,6 +139,10 @@ public class QuoteService(
     {
         var quote = await Visible().FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException("báo giá", id);
+
+        if (status is QuoteStatus.Sent or QuoteStatus.Accepted or QuoteStatus.PendingApproval
+            && BusinessTime.ToVietnamDate(quote.ValidUntil) < BusinessTime.ToVietnamDate(DateTime.UtcNow))
+            throw new DomainException("Báo giá đã quá ngày hiệu lực, vui lòng gia hạn hoặc nhân bản báo giá mới.");
 
         quote.TransitionTo(status, user.CanViewAll, user.UserId, user.FullName, settings.QuoteApprovalDiscountThreshold);
         await db.SaveChangesAsync(ct);
@@ -129,6 +154,9 @@ public class QuoteService(
         var quote = await Visible().Include(x => x.Customer).FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException("báo giá", id);
 
+        if (BusinessTime.ToVietnamDate(quote.ValidUntil) < BusinessTime.ToVietnamDate(DateTime.UtcNow))
+            throw new DomainException("Báo giá đã quá ngày hiệu lực, vui lòng gia hạn trước khi gửi duyệt.");
+
         quote.TransitionTo(QuoteStatus.PendingApproval, user.CanViewAll, user.UserId, user.FullName, settings.QuoteApprovalDiscountThreshold);
         await db.SaveChangesAsync(ct);
 
@@ -136,7 +164,7 @@ public class QuoteService(
         {
             await realtime.NotifyRoleAsync(Roles.Admin, "QuoteApprovalRequested", new { quote.Id, quote.Code, customer = quote.Customer.Name }, ct);
             await realtime.NotifyRoleAsync(Roles.Manager, "QuoteApprovalRequested", new { quote.Id, quote.Code, customer = quote.Customer.Name }, ct);
-            await realtime.NotifyAllAsync("NotificationUpdated", new { reason = "quote-approval" }, ct);
+            await NotifyQuoteStakeholdersAsync(quote.Customer.OwnerId, "quote-approval", quote.Id, quote.Code, ct);
         }
 
         return await GetByIdAsync(id, ct);
@@ -147,15 +175,14 @@ public class QuoteService(
         if (!user.CanViewAll)
             throw new ForbiddenException("Chỉ Quản lý hoặc Quản trị viên mới có quyền phê duyệt báo giá.");
 
-        var quote = await Visible().FirstOrDefaultAsync(x => x.Id == id, ct)
+        var quote = await Visible().Include(x => x.Customer).FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException("báo giá", id);
 
+        db.SetOriginalRowVersion(quote, request.RowVersion, required: false);
         quote.Approve(user.UserId ?? string.Empty, user.FullName ?? "Quản lý", request.Note);
         await db.SaveChangesAsync(ct);
 
-        if (realtime is not null)
-            await realtime.NotifyAllAsync("NotificationUpdated", new { reason = "quote-approved", quote.Id, quote.Code }, ct);
-
+        await NotifyQuoteStakeholdersAsync(quote.Customer.OwnerId, "quote-approved", quote.Id, quote.Code, ct);
         return await GetByIdAsync(id, ct);
     }
 
@@ -164,16 +191,49 @@ public class QuoteService(
         if (!user.CanViewAll)
             throw new ForbiddenException("Chỉ Quản lý hoặc Quản trị viên mới có quyền từ chối phê duyệt báo giá.");
 
-        var quote = await Visible().FirstOrDefaultAsync(x => x.Id == id, ct)
+        var quote = await Visible().Include(x => x.Customer).FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException("báo giá", id);
 
+        db.SetOriginalRowVersion(quote, request.RowVersion, required: false);
         quote.RejectApproval(user.UserId ?? string.Empty, user.FullName ?? "Quản lý", request.Note ?? string.Empty);
         await db.SaveChangesAsync(ct);
 
-        if (realtime is not null)
-            await realtime.NotifyAllAsync("NotificationUpdated", new { reason = "quote-rejected", quote.Id, quote.Code }, ct);
-
+        await NotifyQuoteStakeholdersAsync(quote.Customer.OwnerId, "quote-rejected", quote.Id, quote.Code, ct);
         return await GetByIdAsync(id, ct);
+    }
+
+    public async Task<QuoteDetail> CloneAsync(Guid id, CancellationToken ct = default)
+    {
+        var source = await Visible().Include(x => x.Items)
+            .FirstOrDefaultAsync(x => x.Id == id, ct)
+            ?? throw new NotFoundException("báo giá", id);
+
+        var items = source.Items.OrderBy(i => i.CreatedAt).Select(i => new QuoteItem
+        {
+            ProductId = i.ProductId,
+            Description = i.Description,
+            Quantity = i.Quantity,
+            UnitPrice = i.UnitPrice,
+            DiscountPercent = i.DiscountPercent
+        }).ToList();
+
+        var clone = new Quote
+        {
+            Code = CodeGenerator.New("BG"),
+            CustomerId = source.CustomerId,
+            OpportunityId = source.OpportunityId,
+            Status = QuoteStatus.Draft,
+            IssueDate = DateTime.UtcNow,
+            ValidUntil = BusinessTime.TodayStartUtc().AddDays(30),
+            TaxPercent = source.TaxPercent,
+            Notes = source.Notes,
+            Items = items
+        };
+        clone.ApplyTotals(items, settings.QuoteApprovalDiscountThreshold, settings.QuoteApprovalAmountThreshold);
+
+        db.Quotes.Add(clone);
+        await db.SaveChangesAsync(ct);
+        return await GetByIdAsync(clone.Id, ct);
     }
 
     public async Task SendToCustomerEmailAsync(Guid id, SendQuoteEmailRequest request, CancellationToken ct = default)
@@ -194,6 +254,9 @@ public class QuoteService(
         if (quote.RequiresApproval && quote.ApprovalStatus != QuoteApprovalStatus.Approved && !user.CanViewAll)
             throw new DomainException("Báo giá cần được Quản lý phê duyệt trước khi gửi email cho khách hàng.");
 
+        if (!emailSender.IsConfigured)
+            throw new DomainException("Hệ thống chưa cấu hình máy chủ SMTP nên chưa thể gửi email báo giá.");
+
         var toEmail = string.IsNullOrWhiteSpace(request.RecipientEmail) ? quote.Customer.Email : request.RecipientEmail.Trim();
         if (string.IsNullOrWhiteSpace(toEmail))
             throw new DomainException("Khách hàng chưa có địa chỉ email. Vui lòng nhập email người nhận.");
@@ -204,10 +267,10 @@ public class QuoteService(
             rows.Append($"""
                 <tr>
                   <td style="padding:8px;border:1px solid #e2e8f0">{WebUtility.HtmlEncode(it.Description)}</td>
-                  <td style="padding:8px;border:1px solid #e2e8f0;text-align:right">{it.Quantity:0.##}</td>
-                  <td style="padding:8px;border:1px solid #e2e8f0;text-align:right">{it.UnitPrice:N0} đ</td>
-                  <td style="padding:8px;border:1px solid #e2e8f0;text-align:right">{it.DiscountPercent:0.#}%</td>
-                  <td style="padding:8px;border:1px solid #e2e8f0;text-align:right"><strong>{it.LineTotal:N0} đ</strong></td>
+                  <td style="padding:8px;border:1px solid #e2e8f0;text-align:right">{BusinessTime.FormatNumber(it.Quantity)}</td>
+                  <td style="padding:8px;border:1px solid #e2e8f0;text-align:right">{BusinessTime.FormatMoney(it.UnitPrice)}</td>
+                  <td style="padding:8px;border:1px solid #e2e8f0;text-align:right">{BusinessTime.FormatPercent(it.DiscountPercent)}</td>
+                  <td style="padding:8px;border:1px solid #e2e8f0;text-align:right"><strong>{BusinessTime.FormatMoney(it.LineTotal)}</strong></td>
                 </tr>
                 """);
         }
@@ -217,14 +280,14 @@ public class QuoteService(
             : $"<p>{WebUtility.HtmlEncode(request.CustomMessage.Trim())}</p>";
 
         var html = $"""
-            <div style="font-family:sans-serif;color:#0f172a;line-height:1.6">
-              <h2>Báo giá {WebUtility.HtmlEncode(quote.Code)} — NovaCRM</h2>
+            <div style="font-family:'Be Vietnam Pro','Segoe UI',Arial,sans-serif;color:#0f172a;line-height:1.6">
+              <h2 style="color:#0f766e">Báo giá {WebUtility.HtmlEncode(quote.Code)} — NovaCRM</h2>
               <p>Kính gửi <strong>{WebUtility.HtmlEncode(quote.Customer.Name)}</strong>,</p>
               {extra}
-              <p>Ngày lập: {BusinessTime.FormatDate(quote.IssueDate)} · Hiệu lực đến: <strong>{BusinessTime.FormatDate(quote.ValidUntil)}</strong></p>
+              <p>Ngày lập: {BusinessTime.FormatDate(quote.IssueDate)}, hiệu lực đến: <strong>{BusinessTime.FormatDate(quote.ValidUntil)}</strong></p>
               <table style="border-collapse:collapse;width:100%;font-size:14px">
                 <thead>
-                  <tr style="background:#f8fafc">
+                  <tr style="background:#f0fdfa">
                     <th style="padding:8px;border:1px solid #e2e8f0;text-align:left">Hạng mục</th>
                     <th style="padding:8px;border:1px solid #e2e8f0;text-align:right">SL</th>
                     <th style="padding:8px;border:1px solid #e2e8f0;text-align:right">Đơn giá</th>
@@ -235,9 +298,9 @@ public class QuoteService(
                 <tbody>{rows}</tbody>
               </table>
               <p style="text-align:right;margin-top:12px">
-                Tạm tính: <strong>{quote.SubTotal:N0} đ</strong><br/>
-                VAT ({quote.TaxPercent:0.#}%): <strong>{quote.TaxAmount:N0} đ</strong><br/>
-                <span style="font-size:18px;color:#4f46e5">Tổng cộng: <strong>{quote.Total:N0} đ</strong></span>
+                Tạm tính: <strong>{BusinessTime.FormatMoney(quote.SubTotal)}</strong><br/>
+                VAT ({BusinessTime.FormatPercent(quote.TaxPercent)}): <strong>{BusinessTime.FormatMoney(quote.TaxAmount)}</strong><br/>
+                <span style="font-size:18px;color:#0f766e">Tổng cộng: <strong>{BusinessTime.FormatMoney(quote.Total)}</strong></span>
               </p>
             </div>
             """;
@@ -263,7 +326,7 @@ public class QuoteService(
 
     public async Task DeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var quote = await Visible().FirstOrDefaultAsync(x => x.Id == id, ct)
+        var quote = await Visible().Include(x => x.Items).FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException("báo giá", id);
 
         if (quote.Status == QuoteStatus.Accepted)
@@ -271,11 +334,34 @@ public class QuoteService(
         if (await db.Contracts.AnyAsync(c => c.QuoteId == id, ct))
             throw new ConflictException("Báo giá đã có hợp đồng liên kết, không thể xoá.");
 
+        if (quote.Items.Count > 0) db.QuoteItems.RemoveRange(quote.Items);
+        var notes = await db.EntityNotes.Where(n => n.EntityType == "Quote" && n.EntityId == id).ToListAsync(ct);
+        var attachments = await db.Attachments.Where(a => a.EntityType == "Quote" && a.EntityId == id).ToListAsync(ct);
+        if (notes.Count > 0) db.EntityNotes.RemoveRange(notes);
+        if (attachments.Count > 0) db.Attachments.RemoveRange(attachments);
+
         db.Quotes.Remove(quote);
         await db.SaveChangesAsync(ct);
     }
 
     // ---------- helpers ----------
+    private async Task NotifyQuoteStakeholdersAsync(Guid? ownerEmployeeId, string reason, Guid quoteId, string code, CancellationToken ct)
+    {
+        if (realtime is null) return;
+        var payload = new { reason, quoteId, code };
+        await realtime.NotifyRoleAsync(Roles.Admin, "NotificationUpdated", payload, ct);
+        await realtime.NotifyRoleAsync(Roles.Manager, "NotificationUpdated", payload, ct);
+        if (ownerEmployeeId is { } empId)
+        {
+            var ownerUserId = await db.Employees
+                .Where(e => e.Id == empId && e.IsActive && e.UserId != null)
+                .Select(e => e.UserId!)
+                .FirstOrDefaultAsync(ct);
+            if (!string.IsNullOrEmpty(ownerUserId))
+                await realtime.NotifyUserAsync(ownerUserId, "NotificationUpdated", payload, ct);
+        }
+    }
+
     private async Task ValidateLinksAsync(QuoteRequest r, CancellationToken ct)
     {
         var all = user.CanViewAll;
@@ -300,8 +386,13 @@ public class QuoteService(
         foreach (var r in requests)
         {
             Product? product = null;
-            if (r.ProductId is { } pid && !products.TryGetValue(pid, out product))
-                throw new NotFoundException("sản phẩm", pid);
+            if (r.ProductId is { } pid)
+            {
+                if (!products.TryGetValue(pid, out product))
+                    throw new NotFoundException("sản phẩm", pid);
+                if (!product.IsActive)
+                    throw new DomainException($"Sản phẩm '{product.Name}' đã ngừng kinh doanh, không thể thêm vào báo giá.");
+            }
 
             var description = string.IsNullOrWhiteSpace(r.Description) ? product?.Name : r.Description.Trim();
             if (string.IsNullOrWhiteSpace(description))
@@ -322,11 +413,14 @@ public class QuoteService(
         return items;
     }
 
-    private static void ApplyHeader(Quote q, QuoteRequest r)
+    private static void ApplyHeader(Quote q, QuoteRequest r, bool isCreate)
     {
         q.CustomerId = r.CustomerId;
         q.OpportunityId = r.OpportunityId;
-        q.IssueDate = r.IssueDate.HasValue ? BusinessTime.NormalizeToUtc(r.IssueDate.Value) : DateTime.UtcNow;
+        if (r.IssueDate.HasValue)
+            q.IssueDate = BusinessTime.NormalizeToUtc(r.IssueDate.Value);
+        else if (isCreate)
+            q.IssueDate = DateTime.UtcNow;
         q.ValidUntil = BusinessTime.NormalizeToUtc(r.ValidUntil);
         q.TaxPercent = r.TaxPercent;
         q.Notes = string.IsNullOrWhiteSpace(r.Notes) ? null : r.Notes.Trim();

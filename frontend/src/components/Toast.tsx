@@ -33,12 +33,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="toast-stack" aria-live="polite">
+      <div className="toast-stack">
         {items.map((t) => (
-          <div key={t.id} className={`toast ${t.type}`}>
-            <Icon name={t.type === 'success' ? 'check' : 'alert'} size={16} />
+          <div key={t.id} className={`toast ${t.type}`} role={t.type === 'error' ? 'alert' : 'status'} aria-live={t.type === 'error' ? 'assertive' : 'polite'}>
+            <Icon name={t.type === 'success' ? 'check' : t.type === 'info' ? 'info' : 'alert'} size={16} />
             <span>{t.message}</span>
-            <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="Đóng">
+            <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="Đóng thông báo">
               <Icon name="x" size={14} />
             </button>
           </div>

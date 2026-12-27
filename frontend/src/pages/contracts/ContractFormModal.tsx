@@ -42,11 +42,11 @@ export function ContractFormModal({
           <Field label="Cơ hội bán hàng">
             <select value={form.opportunityId} disabled={!form.customerId} onChange={(e) => onChange({ ...form, opportunityId: e.target.value })}>
               <option value="">— Không liên kết —</option>
-              {customerOpps.map((o) => <option key={o.id} value={o.id}>{o.code} · {o.title}</option>)}
+              {customerOpps.map((o) => <option key={o.id} value={o.id}>{o.code} - {o.title}</option>)}
             </select>
           </Field>
           <Field label="Giá trị (₫) *">
-            <input type="number" min={0} step="1000" required value={form.value} onChange={(e) => onChange({ ...form, value: e.target.value })} />
+            <input type="number" min={0} step="any" required value={form.value} onChange={(e) => onChange({ ...form, value: e.target.value })} />
           </Field>
           <Field label={form.status === 'Active' ? 'Ngày ký (đã cố định khi hiệu lực)' : 'Ngày ký'}>
             <input type="date" disabled={form.status === 'Active'} value={form.signedDate} onChange={(e) => onChange({ ...form, signedDate: e.target.value })} />

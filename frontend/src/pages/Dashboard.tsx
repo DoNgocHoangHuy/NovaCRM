@@ -43,7 +43,7 @@ export default function Dashboard() {
     const now = new Date()
     return { month: now.getMonth() + 1, year: now.getFullYear() }
   })
-  const { data, error, loading } = useApi(() => api<DashboardData>('/api/dashboard'), [])
+  const { data, error, loading } = useApi((signal) => api<DashboardData>('/api/dashboard', { signal }), [])
 
   if (loading && !data) return <Loading />
   if (error) return <ErrorBox message={error} />
@@ -333,7 +333,7 @@ export default function Dashboard() {
           ) : (
             <div className="list">
               {activityItems.slice(0, 6).map((a) => (
-                <div className="list-row" key={a.id}>
+                <Link className="list-row" key={a.id} to={`/activities?open=${a.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
                   <span>
                     <strong style={{ fontSize: 13 }}>{a.subject}</strong>
                     <br />
@@ -344,7 +344,7 @@ export default function Dashboard() {
                   <span className={a.isOverdue ? 'down nowrap num' : 'muted nowrap num'} style={{ fontSize: 12 }}>
                     {dateTime(a.dueDate)}
                   </span>
-                </div>
+                </Link>
               ))}
             </div>
           )}

@@ -10,10 +10,13 @@ import { CustomerCombobox } from '../components/AsyncCombobox'
 import { AttachmentsPanel } from '../components/AttachmentsPanel'
 import { Icon } from '../components/icons'
 import { NotesPanel } from '../components/NotesPanel'
-import { Avatar, Badge, ErrorBox, Field, Loading, Modal, PageHeader, Pagination, SearchBox, SortableTh } from '../components/ui'
+import {
+  Avatar, Badge, EmptyState, ErrorBox, Field, FilterChips, Loading, Modal, PageHeader, Pagination, SearchBox, SortableTh, TableSkeleton,
+} from '../components/ui'
+import type { ActiveFilter } from '../components/ui'
 import { useConfirm } from '../components/useConfirm'
 import { useToast } from '../components/useToast'
-import { compact, date, money, toDateInput, toDateOnlyIso } from '../format'
+import { compact, date, money, percent, toDateInput, toDateOnlyIso } from '../format'
 import { useApi } from '../hooks'
 import { stageLabel, stages } from '../labels'
 import { subscribeRealtime } from '../realtime/hub'
@@ -64,7 +67,10 @@ export default function Pipeline() {
     updateParam({ sortBy: field, sortDir: nextDir, page: null })
   }
 
-  const board = useApi((signal) => api<PipelineStage[]>('/api/opportunities/pipeline', { signal }), [])
+  const board = useApi<PipelineStage[] | null>(
+    (signal) => (view === 'board' ? api<PipelineStage[]>('/api/opportunities/pipeline', { signal }) : Promise.resolve(null)),
+    [view],
+  )
   const list = useApi<Paged<Opportunity> | null>(
     (signal) => (view === 'list'
       ? api<Paged<Opportunity>>('/api/opportunities', {
@@ -96,17 +102,18 @@ export default function Pipeline() {
 
   const [lostModal, setLostModal] = useState<{ id: string; title: string; reason: string } | null>(null)
   const [lostError, setLostError] = useState<string | null>(null)
+  const [lostBusy, setLostBusy] = useState(false)
 
   function reloadAll() {
-    board.reload()
-    if (view === 'list') list.reload()
+    if (view === 'board') board.reload()
+    else list.reload()
   }
 
   // SignalR: tự động đồng bộ Kanban khi thành viên khác cập nhật cơ hội
   useEffect(() => {
     return subscribeRealtime('PipelineUpdated', () => {
-      board.reload()
-      if (view === 'list') list.reload()
+      if (view === 'board') board.reload()
+      else list.reload()
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view])
@@ -182,11 +189,12 @@ export default function Pipeline() {
 
   async function submitLost(e: FormEvent) {
     e.preventDefault()
-    if (!lostModal) return
+    if (!lostModal || lostBusy) return
     if (!lostModal.reason.trim()) {
       setLostError('Vui lòng nhập lý do thất bại.')
       return
     }
+    setLostBusy(true)
     try {
       setLostError(null)
       const updated = await api<OpportunityDetail>(`/api/opportunities/${lostModal.id}/stage`, {
@@ -195,9 +203,12 @@ export default function Pipeline() {
       })
       if (detail?.id === lostModal.id) setDetail(updated)
       setLostModal(null)
+      toast.success('Đã chuyển cơ hội sang "Thất bại".')
       reloadAll()
     } catch (err) {
       setLostError(errorMessage(err))
+    } finally {
+      setLostBusy(false)
     }
   }
 
@@ -267,6 +278,16 @@ export default function Pipeline() {
 
   const isClosed = (s: OpportunityStage) => s === 'Won' || s === 'Lost'
 
+  const activeFilters: ActiveFilter[] = []
+  if (search) activeFilters.push({ key: 'search', label: `Tìm: "${search}"`, onRemove: () => updateParam({ search: null, page: null }) })
+  if (stageFilter) activeFilters.push({ key: 'stage', label: `Giai đoạn: ${stageLabel[stageFilter]}`, onRemove: () => updateParam({ stage: null, page: null }) })
+  if (isManager && ownerFilter) {
+    const ownerName = employees.data?.items.find((e) => e.id === ownerFilter)?.fullName ?? 'Nhân viên'
+    activeFilters.push({ key: 'ownerId', label: `Phụ trách: ${ownerName}`, onRemove: () => updateParam({ ownerId: null, page: null }) })
+  }
+  const hasFilters = activeFilters.length > 0
+  const clearAllFilters = () => updateParam({ search: null, stage: null, ownerId: null, page: null })
+
   return (
     <>
       <PageHeader title="Cơ hội bán hàng" subtitle="Kéo thả Kanban real-time hoặc chuyển nhanh giai đoạn trên màn hình cảm ứng">
@@ -294,7 +315,11 @@ export default function Pipeline() {
                 key={col.stage}
                 className={`column stage-${col.stage}${overStage === col.stage ? ' over' : ''}`}
                 onDragOver={(e) => { e.preventDefault(); setOverStage(col.stage) }}
-                onDragLeave={() => setOverStage((s) => (s === col.stage ? null : s))}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setOverStage((s) => (s === col.stage ? null : s))
+                  }
+                }}
                 onDrop={() => drop(col.stage)}
               >
                 <div className="column-head">
@@ -310,21 +335,29 @@ export default function Pipeline() {
                     <div
                       key={o.id}
                       className="deal"
+                      role="button"
+                      tabIndex={0}
                       draggable
                       onDragStart={() => setDragId(o.id)}
                       onDragEnd={() => { setDragId(null); setOverStage(null) }}
                       onClick={() => void openDetail(o.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          void openDetail(o.id)
+                        }
+                      }}
                     >
                       <div className="t">{o.title}</div>
                       <div className="muted" style={{ fontSize: 12 }}>{o.customerName}</div>
                       <div className="amount num">{money(o.amount)}</div>
                       <div className="deal-prob"><span style={{ width: `${o.probability}%` }} /></div>
                       <div className="meta">
-                        <span className="num">{o.probability}%, {date(o.expectedCloseDate)}</span>
+                        <span className="num">{percent(o.probability)}, {date(o.expectedCloseDate)}</span>
                         {o.ownerName ? <Avatar name={o.ownerName} size={24} /> : <span>—</span>}
                       </div>
                       {/* Hỗ trợ thao tác cảm ứng trên mobile/tablet không dùng HTML5 Drag & Drop */}
-                      <div onClick={(e) => e.stopPropagation()}>
+                      <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                         <select
                           className="deal-stage-select"
                           aria-label={`Chuyển giai đoạn cho ${o.title}`}
@@ -342,62 +375,73 @@ export default function Pipeline() {
           </div>
         )
       ) : (
-        <>
-          <div className="toolbar">
-            <SearchBox placeholder="Tìm theo mã, tên cơ hội, khách hàng…" value={search} onChange={(v) => updateParam({ search: v || null, page: null })} />
-            <select value={stageFilter} onChange={(e) => updateParam({ stage: e.target.value || null, page: null })}>
-              <option value="">Tất cả giai đoạn</option>
-              {stages.map((s) => <option key={s} value={s}>{stageLabel[s]}</option>)}
-            </select>
-            {isManager && (
-              <select value={ownerFilter} onChange={(e) => updateParam({ ownerId: e.target.value || null, page: null })}>
-                <option value="">Tất cả phụ trách</option>
-                {employees.data?.items.map((emp) => <option key={emp.id} value={emp.id}>{emp.fullName}</option>)}
+        <div className="card table-wrap">
+          <div className="table-toolbar">
+            <div className="table-toolbar-row">
+              <SearchBox placeholder="Tìm theo mã, tên cơ hội, khách hàng…" value={search} onChange={(v) => updateParam({ search: v || null, page: null })} />
+              <select aria-label="Lọc giai đoạn" value={stageFilter} onChange={(e) => updateParam({ stage: e.target.value || null, page: null })}>
+                <option value="">Tất cả giai đoạn</option>
+                {stages.map((s) => <option key={s} value={s}>{stageLabel[s]}</option>)}
               </select>
-            )}
+              {isManager && (
+                <select aria-label="Lọc người phụ trách" value={ownerFilter} onChange={(e) => updateParam({ ownerId: e.target.value || null, page: null })}>
+                  <option value="">Tất cả phụ trách</option>
+                  {employees.data?.items.map((emp) => <option key={emp.id} value={emp.id}>{emp.fullName}</option>)}
+                </select>
+              )}
+            </div>
+            <FilterChips filters={activeFilters} onClearAll={clearAllFilters} />
           </div>
-          <div className="card table-wrap">
-            {list.loading && !list.data ? <Loading /> : (
-              <div className="table-scroll"><table>
-                <thead>
-                  <tr>
-                    <th>Mã</th>
-                    <SortableTh label="Cơ hội" field="title" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
-                    <th>Khách hàng</th>
-                    <SortableTh label="Giai đoạn" field="stage" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
-                    <SortableTh label="Giá trị" field="amount" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} className="right" />
-                    <th className="right">Xác suất</th>
-                    <SortableTh label="Dự kiến chốt" field="expectedCloseDate" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
-                    <th>Phụ trách</th>
-                    <th />
+          {list.loading && !list.data ? <TableSkeleton /> : (
+            <div className="table-scroll"><table>
+              <thead>
+                <tr>
+                  <th>Mã</th>
+                  <SortableTh label="Cơ hội" field="title" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <th>Khách hàng</th>
+                  <SortableTh label="Giai đoạn" field="stage" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh label="Giá trị" field="amount" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} className="right" />
+                  <th className="right">Xác suất</th>
+                  <SortableTh label="Dự kiến chốt" field="expectedCloseDate" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <th>Phụ trách</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {list.data?.items.map((o) => (
+                  <tr key={o.id} className="clickable" onClick={() => void openDetail(o.id)}>
+                    <td className="code nowrap">{o.code}</td>
+                    <td><strong>{o.title}</strong></td>
+                    <td>{o.customerName}</td>
+                    <td><Badge value={o.stage} label={stageLabel[o.stage]} /></td>
+                    <td className="right nowrap"><strong>{money(o.amount)}</strong></td>
+                    <td className="right num">{percent(o.probability)}</td>
+                    <td className="nowrap">{date(o.expectedCloseDate)}</td>
+                    <td>{o.ownerName ?? '—'}</td>
+                    <td className="right nowrap" onClick={(e) => e.stopPropagation()}>
+                      {!isClosed(o.stage) && (
+                        <button type="button" className="btn small" onClick={() => void openEditById(o.id)}>Sửa</button>
+                      )}{' '}
+                      <button type="button" className="btn small danger" onClick={() => void remove(o.id, o.title)}>Xoá</button>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {list.data?.items.map((o) => (
-                    <tr key={o.id} className="clickable" onClick={() => void openDetail(o.id)}>
-                      <td className="code nowrap">{o.code}</td>
-                      <td><strong>{o.title}</strong></td>
-                      <td>{o.customerName}</td>
-                      <td><Badge value={o.stage} label={stageLabel[o.stage]} /></td>
-                      <td className="right nowrap"><strong>{money(o.amount)}</strong></td>
-                      <td className="right">{o.probability}%</td>
-                      <td className="nowrap">{date(o.expectedCloseDate)}</td>
-                      <td>{o.ownerName ?? '—'}</td>
-                      <td className="right nowrap" onClick={(e) => e.stopPropagation()}>
-                        {!isClosed(o.stage) && (
-                          <button type="button" className="btn small" onClick={() => void openEditById(o.id)}>Sửa</button>
-                        )}{' '}
-                        <button type="button" className="btn small danger" onClick={() => void remove(o.id, o.title)}>Xoá</button>
-                      </td>
-                    </tr>
-                  ))}
-                  {list.data?.items.length === 0 && <tr><td colSpan={9} className="empty">Không có cơ hội nào phù hợp.</td></tr>}
-                </tbody>
-              </table></div>
-            )}
-            {list.data && <Pagination page={list.data.page} totalPages={list.data.totalPages} total={list.data.totalCount} onChange={(p) => updateParam({ page: String(p) })} />}
-          </div>
-        </>
+                ))}
+                {list.data?.items.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="empty">
+                      <EmptyState
+                        message={hasFilters ? 'Không tìm thấy cơ hội phù hợp.' : 'Chưa có cơ hội bán hàng nào.'}
+                        actionLabel={hasFilters ? 'Xoá bộ lọc' : 'Thêm cơ hội'}
+                        onAction={hasFilters ? clearAllFilters : openCreate}
+                      />
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table></div>
+          )}
+          {list.data && <Pagination page={list.data.page} totalPages={list.data.totalPages} total={list.data.totalCount} onChange={(p) => updateParam({ page: String(p) })} />}
+        </div>
       )}
 
       {detail && (
@@ -424,7 +468,7 @@ export default function Pipeline() {
             <>
               <div className="detail-stats">
                 <div className="mini-stat"><div className="k">Giá trị</div><div className="v">{money(detail.amount)}</div></div>
-                <div className="mini-stat"><div className="k">Xác suất</div><div className="v">{detail.probability}%</div></div>
+                <div className="mini-stat"><div className="k">Xác suất</div><div className="v">{percent(detail.probability)}</div></div>
               </div>
 
               <div className="section-head" style={{ marginTop: 4 }}><h4>Chuyển giai đoạn</h4></div>
@@ -491,7 +535,7 @@ export default function Pipeline() {
                 </Field>
               </div>
               <Field label="Giá trị (₫)">
-                <input type="number" min={0} step="1000" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+                <input type="number" min={0} step="any" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
               </Field>
               <Field label="Xác suất thắng (%)">
                 <input type="number" min={0} max={100} placeholder="Tự động theo giai đoạn" value={form.probability}
@@ -532,7 +576,7 @@ export default function Pipeline() {
             </Field>
             <div className="modal-foot">
               <button type="button" className="btn" onClick={() => setLostModal(null)}>Huỷ</button>
-              <button className="btn primary">Xác nhận thất bại</button>
+              <button className="btn primary" disabled={lostBusy}>{lostBusy ? 'Đang cập nhật…' : 'Xác nhận thất bại'}</button>
             </div>
           </form>
         </Modal>

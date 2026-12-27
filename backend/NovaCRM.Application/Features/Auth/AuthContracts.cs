@@ -62,7 +62,7 @@ public interface IAuthService
     Task<AuthResponse> RefreshAsync(string refreshToken, CancellationToken ct = default);
     Task LogoutAsync(string refreshToken, CancellationToken ct = default);
     Task<UserInfoDto> RegisterAsync(RegisterRequest request, CancellationToken ct = default);
-    Task ChangePasswordAsync(string userId, ChangePasswordRequest request, CancellationToken ct = default);
+    Task<AuthResponse> ChangePasswordAsync(string userId, ChangePasswordRequest request, CancellationToken ct = default);
     Task ResetPasswordAsync(string adminUserId, ResetPasswordRequest request, CancellationToken ct = default);
     Task<ForgotPasswordResponse> ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken ct = default);
     Task ResetPasswordWithTokenAsync(ResetPasswordWithTokenRequest request, CancellationToken ct = default);

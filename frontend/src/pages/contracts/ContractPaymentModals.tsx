@@ -29,7 +29,7 @@ export function AddPaymentModal({
             </Field>
           </div>
           <Field label="Số tiền (₫) *">
-            <input type="number" min={1} step="1000" required value={form.amount} onChange={(e) => onChange({ ...form, amount: e.target.value })} />
+            <input type="number" min={1} step="any" required value={form.amount} onChange={(e) => onChange({ ...form, amount: e.target.value })} />
           </Field>
           <Field label="Hạn thanh toán *">
             <input type="date" required value={form.dueDate} onChange={(e) => onChange({ ...form, dueDate: e.target.value })} />
@@ -56,11 +56,13 @@ export function AddPaymentModal({
 
 export function MarkPaymentPaidModal({
   target,
+  busy = false,
   onChange,
   onSubmit,
   onClose,
 }: {
   target: MarkPayTarget
+  busy?: boolean
   onChange: (target: MarkPayTarget) => void
   onSubmit: (e: FormEvent) => void
   onClose: () => void
@@ -87,7 +89,7 @@ export function MarkPaymentPaidModal({
         </div>
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>Huỷ</button>
-          <button className="btn primary">Xác nhận đã thu</button>
+          <button className="btn primary" disabled={busy}>{busy ? 'Đang lưu…' : 'Xác nhận đã thu'}</button>
         </div>
       </form>
     </Modal>

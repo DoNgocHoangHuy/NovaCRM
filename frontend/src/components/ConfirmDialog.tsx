@@ -11,7 +11,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   const confirm = useCallback((options: ConfirmOptions) => {
     return new Promise<boolean>((resolve) => {
-      setPending({ ...options, resolve })
+      setPending((prev) => {
+        if (prev) prev.resolve(false)
+        return { ...options, resolve }
+      })
     })
   }, [])
 
@@ -28,11 +31,11 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         <Modal variant="dialog" title={pending.title} onClose={() => close(false)}>
           <p style={{ margin: '0 0 8px', lineHeight: 1.55 }}>{pending.message}</p>
           <div className="modal-foot">
-            <button type="button" className="btn" onClick={() => close(false)}>{pending.cancelText ?? 'Huỷ'}</button>
+            <button type="button" className="btn" autoFocus={Boolean(pending.danger)} onClick={() => close(false)}>{pending.cancelText ?? 'Huỷ'}</button>
             <button
               type="button"
               className={`btn ${pending.danger ? 'danger-fill' : 'primary'}`}
-              autoFocus
+              autoFocus={!pending.danger}
               onClick={() => close(true)}
             >
               {pending.confirmText ?? 'Xác nhận'}

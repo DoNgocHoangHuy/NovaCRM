@@ -7,7 +7,7 @@ public class CreateNoteRequest
     [Required, StringLength(60)] public string EntityType { get; set; } = string.Empty;
     [Required] public Guid EntityId { get; set; }
     [Required, StringLength(4000)] public string Content { get; set; } = string.Empty;
-    public List<Guid>? MentionedEmployeeIds { get; set; }
+    [MaxLength(50)] public List<Guid>? MentionedEmployeeIds { get; set; }
     public bool IsPinned { get; set; }
 }
 

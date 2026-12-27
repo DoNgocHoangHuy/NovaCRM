@@ -5,7 +5,9 @@ import { session } from '../api/client'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { SearchBox } from '../components/ui'
 import { compact, date, money, percent, signedPercent, toDateInput, toDateOnlyIso } from '../format'
+import { localizeLabel } from '../labels'
 import { ForbiddenPage, NotFoundPage } from '../pages/StatusPages'
+import { buildContractPrintHtml, buildQuotePrintHtml, moneyInWords } from '../utils/printDoc'
 
 function Boom(): never {
   throw new Error('Lỗi thử nghiệm ErrorBoundary')
@@ -89,5 +91,45 @@ describe('NovaCRM Frontend Core & UX', () => {
     expect(iso).toBe('2026-12-30T17:00:00.000Z')
     expect(date(iso)).toBe('31/12/2026')
     expect(toDateInput(iso)).toBe('2026-12-31')
+  })
+
+  it('localizes raw English CRM status/type labels into Vietnamese', () => {
+    expect(localizeLabel('Prospecting')).toBe('Tiếp cận')
+    expect(localizeLabel('Draft')).toBe('Nháp')
+    expect(localizeLabel('Note')).toBe('Ghi chú')
+    expect(localizeLabel('Active')).toBe('Hiệu lực')
+    expect(localizeLabel('Đã tùy chỉnh')).toBe('Đã tùy chỉnh')
+  })
+
+  it('renders print documents with NovaCRM teal palette, Be Vietnam Pro, Vietnamese percentages, and no middots', () => {
+    const quoteHtml = buildQuotePrintHtml({
+      id: 'q1', code: 'BG-2026-01', customerId: 'c1', customerName: 'Công ty An Khang',
+      opportunityId: null, status: 'Sent', issueDate: '2026-12-01T00:00:00Z',
+      validUntil: '2026-12-31T00:00:00Z', subTotal: 10_000_000, taxPercent: 8.5,
+      taxAmount: 850_000, total: 10_850_000, notes: null, createdAt: '2026-12-01T00:00:00Z',
+      maxDiscountPercent: 5.5, requiresApproval: false, approvalStatus: 'None',
+      items: [{
+        id: 'i1', productId: null, description: 'Gói triển khai', quantity: 2.5,
+        unitPrice: 4_000_000, discountPercent: 5.5, lineTotal: 9_450_000,
+      }],
+    })
+    expect(quoteHtml).toContain('#0f766e')
+    expect(quoteHtml).toContain('Be Vietnam Pro')
+    expect(quoteHtml).toContain('8,5%')
+    expect(quoteHtml).toContain('5,5%')
+    expect(quoteHtml).not.toContain('#4f46e5')
+    expect(quoteHtml).not.toContain('·')
+
+    const contractHtml = buildContractPrintHtml({
+      id: 'k1', code: 'HD-2026-01', title: 'Hợp đồng CRM', customerId: 'c1', customerName: 'Công ty An Khang',
+      status: 'Active', value: 50_000_000, startDate: '2026-01-01T00:00:00Z', endDate: '2026-12-31T00:00:00Z',
+      signedDate: '2026-01-01T00:00:00Z', paidAmount: 0, remainingAmount: 50_000_000,
+      opportunityId: null, quoteId: null, paymentTerms: null, notes: null, createdAt: '2026-01-01T00:00:00Z',
+      payments: [],
+    })
+    expect(contractHtml).toContain('#0f766e')
+    expect(contractHtml).not.toContain('#4f46e5')
+    expect(contractHtml).not.toContain('·')
+    expect(moneyInWords(-500_000)).toBe('Âm năm trăm nghìn đồng')
   })
 })

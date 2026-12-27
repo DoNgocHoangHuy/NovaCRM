@@ -2,20 +2,24 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from '../api/client'
 import type { Employee, EntityNoteItem, Paged } from '../api/types'
+import { useAuth } from '../auth/useAuth'
 import { dateTime } from '../format'
 import { useApi } from '../hooks'
 import { Icon } from './icons'
 import { Avatar, ErrorBox, Loading } from './ui'
+import { useConfirm } from './useConfirm'
 import { useToast } from './useToast'
 
 export function NotesPanel({ entityType, entityId, onChanged }: {
-  entityType: 'Customer' | 'Opportunity' | 'Contract'
+  entityType: 'Customer' | 'Opportunity' | 'Contract' | 'Quote'
   entityId: string
   onChanged?: () => void
 }) {
+  const { user, isManager } = useAuth()
   const toast = useToast()
+  const confirm = useConfirm()
   const [content, setContent] = useState('')
-  const [mentionedIds, setMentionedIds] = useState<string[]>([])
+  const [mentioned, setMentioned] = useState<Array<{ id: string; fullName: string }>>([])
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -38,13 +42,15 @@ export function NotesPanel({ entityType, entityId, onChanged }: {
     setContent(val)
     const match = /@([^\s@]*)$/.exec(val)
     setMentionQuery(match ? match[1] : null)
+    // Giữ lại các nhân viên mà @Tên vẫn còn xuất hiện trong nội dung
+    setMentioned((prev) => prev.filter((m) => val.includes(`@${m.fullName}`)))
   }
 
   function insertMention(emp: Employee) {
     const next = content.replace(/@([^\s@]*)$/, `@${emp.fullName} `)
     setContent(next)
     setMentionQuery(null)
-    setMentionedIds((prev) => (prev.includes(emp.id) ? prev : [...prev, emp.id]))
+    setMentioned((prev) => (prev.some((m) => m.id === emp.id) ? prev : [...prev, { id: emp.id, fullName: emp.fullName }]))
   }
 
   async function submit(e: FormEvent) {
@@ -53,12 +59,15 @@ export function NotesPanel({ entityType, entityId, onChanged }: {
     setSaving(true)
     setErr(null)
     try {
+      const activeMentionIds = mentioned
+        .filter((m) => content.includes(`@${m.fullName}`))
+        .map((m) => m.id)
       await api<EntityNoteItem>('/api/notes', {
         method: 'POST',
-        body: { entityType, entityId, content: content.trim(), mentionedEmployeeIds: mentionedIds },
+        body: { entityType, entityId, content: content.trim(), mentionedEmployeeIds: activeMentionIds },
       })
       setContent('')
-      setMentionedIds([])
+      setMentioned([])
       setMentionQuery(null)
       toast.success('Đã thêm ghi chú nội bộ.')
       notes.reload()
@@ -80,6 +89,13 @@ export function NotesPanel({ entityType, entityId, onChanged }: {
   }
 
   async function remove(n: EntityNoteItem) {
+    const ok = await confirm({
+      title: 'Xoá ghi chú',
+      message: 'Bạn có chắc muốn xoá ghi chú nội bộ này?',
+      confirmText: 'Xoá',
+      danger: true,
+    })
+    if (!ok) return
     try {
       await api(`/api/notes/${n.id}`, { method: 'DELETE' })
       toast.success('Đã xoá ghi chú.')
@@ -127,34 +143,54 @@ export function NotesPanel({ entityType, entityId, onChanged }: {
 
       <div className="divider" />
 
+      {notes.error && <ErrorBox message={notes.error} />}
       {notes.loading ? (
         <Loading />
       ) : !notes.data?.length ? (
         <div className="empty" style={{ padding: 20 }}>Chưa có ghi chú trao đổi nào.</div>
       ) : (
         <div className="note-list">
-          {notes.data.map((n) => (
-            <div key={n.id} className={`note-card${n.isPinned ? ' pinned' : ''}`}>
-              <div className="note-head">
-                <div className="cell-user">
-                  <Avatar name={n.authorName} size={28} />
-                  <div>
-                    <strong>{n.authorName}</strong>
-                    <span className="muted" style={{ marginLeft: 8, fontSize: 12 }}>{dateTime(n.createdAt)}</span>
+          {notes.data.map((n) => {
+            const canDelete = isManager || (user?.employeeId !== null && n.authorEmployeeId === user?.employeeId)
+            return (
+              <div key={n.id} className={`note-card${n.isPinned ? ' pinned' : ''}`}>
+                <div className="note-head">
+                  <div className="cell-user">
+                    <Avatar name={n.authorName} size={28} />
+                    <div>
+                      <strong>{n.authorName}</strong>
+                      <span className="muted" style={{ marginLeft: 8, fontSize: 12 }}>{dateTime(n.createdAt)}</span>
+                    </div>
+                  </div>
+                  <div className="inline-actions">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ width: 28, height: 28 }}
+                      title={n.isPinned ? 'Bỏ ghim' : 'Ghim ghi chú'}
+                      aria-label={n.isPinned ? 'Bỏ ghim ghi chú' : 'Ghim ghi chú'}
+                      onClick={() => void togglePin(n)}
+                    >
+                      <Icon name="pin" size={14} />
+                    </button>
+                    {canDelete && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ width: 28, height: 28, color: 'var(--red)' }}
+                        title="Xoá ghi chú"
+                        aria-label="Xoá ghi chú"
+                        onClick={() => void remove(n)}
+                      >
+                        <Icon name="trash" size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div className="inline-actions">
-                  <button type="button" className="icon-btn" style={{ width: 28, height: 28 }} title={n.isPinned ? 'Bỏ ghim' : 'Ghim ghi chú'} onClick={() => void togglePin(n)}>
-                    <Icon name="pin" size={14} />
-                  </button>
-                  <button type="button" className="icon-btn" style={{ width: 28, height: 28, color: 'var(--red)' }} title="Xoá ghi chú" onClick={() => void remove(n)}>
-                    <Icon name="trash" size={14} />
-                  </button>
-                </div>
+                <div className="note-body">{n.content}</div>
               </div>
-              <div className="note-body">{n.content}</div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>

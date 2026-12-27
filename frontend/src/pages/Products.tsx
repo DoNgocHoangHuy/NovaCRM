@@ -5,13 +5,18 @@ import { api, errorMessage } from '../api/client'
 import type { BulkActionResult, Paged, Product, ProductRequest } from '../api/types'
 import { useAuth } from '../auth/useAuth'
 import { Icon } from '../components/icons'
-import { Badge, ErrorBox, Field, Loading, Modal, PageHeader, Pagination, SearchBox, SortableTh } from '../components/ui'
+import {
+  Badge, EmptyState, ErrorBox, Field, FilterChips, Modal, PageHeader, Pagination, SearchBox, SortableTh, TableSkeleton,
+} from '../components/ui'
+import type { ActiveFilter } from '../components/ui'
 import { useConfirm } from '../components/useConfirm'
 import { useToast } from '../components/useToast'
 import { money } from '../format'
 import { useApi } from '../hooks'
 
-const empty: ProductRequest = { code: '', name: '', description: '', unit: 'Cái', unitPrice: 0, isActive: true }
+type ProductForm = Omit<ProductRequest, 'unitPrice'> & { unitPrice: string }
+
+const empty: ProductForm = { code: '', name: '', description: '', unit: 'Cái', unitPrice: '0', isActive: true }
 
 export default function Products() {
   const { isManager } = useAuth()
@@ -26,7 +31,6 @@ export default function Products() {
   const sortDir = (params.get('sortDir') === 'desc' ? 'desc' : 'asc') as 'asc' | 'desc'
   const openId = params.get('open')
 
-  const [actionError, setActionError] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
 
   function updateParam(patch: Record<string, string | null>) {
@@ -35,6 +39,7 @@ export default function Products() {
       if (!v) next.delete(k)
       else next.set(k, v)
     }
+    setSelectedIds([])
     setParams(next, { replace: true })
   }
 
@@ -51,7 +56,7 @@ export default function Products() {
     [page, search, activeFilter, sortBy, sortDir],
   )
 
-  const [editing, setEditing] = useState<{ id: string | null; form: ProductRequest } | null>(null)
+  const [editing, setEditing] = useState<{ id: string | null; form: ProductForm } | null>(null)
   const [viewing, setViewing] = useState<Product | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -81,12 +86,12 @@ export default function Products() {
       id: p.id,
       form: {
         code: p.code, name: p.name, description: p.description ?? '',
-        unit: p.unit, unitPrice: p.unitPrice, isActive: p.isActive, rowVersion: p.rowVersion,
+        unit: p.unit, unitPrice: String(p.unitPrice), isActive: p.isActive, rowVersion: p.rowVersion,
       },
     })
   }
 
-  function patch(p: Partial<ProductRequest>) {
+  function patch(p: Partial<ProductForm>) {
     setEditing((cur) => (cur ? { ...cur, form: { ...cur.form, ...p } } : cur))
   }
 
@@ -96,7 +101,10 @@ export default function Products() {
     setSaving(true)
     setFormError(null)
     try {
-      const body = { ...editing.form, unitPrice: Number(editing.form.unitPrice) || 0 }
+      const body: ProductRequest = {
+        ...editing.form,
+        unitPrice: Number(editing.form.unitPrice) || 0,
+      }
       if (editing.id) await api(`/api/products/${editing.id}`, { method: 'PUT', body })
       else await api('/api/products', { method: 'POST', body })
       setEditing(null)
@@ -118,7 +126,6 @@ export default function Products() {
     })
     if (!ok) return
     try {
-      setActionError(null)
       await api(`/api/products/${p.id}`, { method: 'DELETE' })
       toast.success(`Đã xoá sản phẩm "${p.name}".`)
       setSelectedIds((prev) => prev.filter((id) => id !== p.id))
@@ -138,13 +145,31 @@ export default function Products() {
     if (!ok) return
     try {
       const res = await api<BulkActionResult>('/api/products/bulk-delete', { method: 'POST', body: { ids: selectedIds } })
-      toast.success(`Đã xoá ${res.affected} sản phẩm.`)
+      if (res.affected === 0 && res.errors.length > 0) {
+        toast.error(res.errors[0])
+      } else if (res.skipped > 0) {
+        toast.success(`Đã xoá ${res.affected} sản phẩm (${res.skipped} bản ghi bị bỏ qua).`)
+      } else {
+        toast.success(`Đã xoá ${res.affected} sản phẩm.`)
+      }
       setSelectedIds([])
       list.reload()
     } catch (err) {
       toast.error(errorMessage(err))
     }
   }
+
+  const activeFilters: ActiveFilter[] = []
+  if (search) activeFilters.push({ key: 'search', label: `Tìm: "${search}"`, onRemove: () => updateParam({ search: null, page: null }) })
+  if (activeFilter) {
+    activeFilters.push({
+      key: 'active',
+      label: `Trạng thái: ${activeFilter === 'true' ? 'Đang kinh doanh' : 'Ngừng kinh doanh'}`,
+      onRemove: () => updateParam({ active: null, page: null }),
+    })
+  }
+  const hasFilters = activeFilters.length > 0
+  const clearAllFilters = () => updateParam({ search: null, active: null, page: null })
 
   const pageIds = list.data?.items.map((p) => p.id) ?? []
   const allChecked = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id))
@@ -158,15 +183,6 @@ export default function Products() {
         )}
       </PageHeader>
 
-      <div className="toolbar">
-        <SearchBox placeholder="Tìm theo mã, tên sản phẩm…" value={search} onChange={(v) => updateParam({ search: v || null, page: null })} />
-        <select value={activeFilter} onChange={(e) => updateParam({ active: e.target.value || null, page: null })}>
-          <option value="">Tất cả trạng thái</option>
-          <option value="true">Đang kinh doanh</option>
-          <option value="false">Ngừng kinh doanh</option>
-        </select>
-      </div>
-
       {isManager && selectedIds.length > 0 && (
         <div className="bulk-bar">
           <span>Đã chọn <strong>{selectedIds.length}</strong> sản phẩm</span>
@@ -179,9 +195,21 @@ export default function Products() {
         </div>
       )}
 
-      {(list.error || actionError) && <ErrorBox message={list.error ?? actionError ?? ''} />}
+      {list.error && <ErrorBox message={list.error} />}
       <div className="card table-wrap">
-        {list.loading && !list.data ? <Loading /> : (
+        <div className="table-toolbar">
+          <div className="table-toolbar-row">
+            <SearchBox placeholder="Tìm theo mã, tên sản phẩm…" value={search} onChange={(v) => updateParam({ search: v || null, page: null })} />
+            <select aria-label="Lọc trạng thái kinh doanh" value={activeFilter} onChange={(e) => updateParam({ active: e.target.value || null, page: null })}>
+              <option value="">Tất cả trạng thái</option>
+              <option value="true">Đang kinh doanh</option>
+              <option value="false">Ngừng kinh doanh</option>
+            </select>
+          </div>
+          <FilterChips filters={activeFilters} onClearAll={clearAllFilters} />
+        </div>
+
+        {list.loading && !list.data ? <TableSkeleton /> : (
           <div className="table-scroll"><table>
             <thead>
               <tr>
@@ -210,6 +238,7 @@ export default function Products() {
                     <td onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
+                        aria-label={`Chọn ${p.name}`}
                         checked={selectedIds.includes(p.id)}
                         onChange={(e) => setSelectedIds((prev) => e.target.checked ? [...prev, p.id] : prev.filter((x) => x !== p.id))}
                       />
@@ -231,7 +260,17 @@ export default function Products() {
                   )}
                 </tr>
               ))}
-              {list.data?.items.length === 0 && <tr><td colSpan={isManager ? 7 : 5} className="empty">Chưa có sản phẩm nào.</td></tr>}
+              {list.data?.items.length === 0 && (
+                <tr>
+                  <td colSpan={isManager ? 7 : 5} className="empty">
+                    <EmptyState
+                      message={hasFilters ? 'Không tìm thấy sản phẩm phù hợp.' : 'Chưa có sản phẩm nào.'}
+                      actionLabel={hasFilters ? 'Xoá bộ lọc' : (isManager ? 'Thêm sản phẩm' : undefined)}
+                      onAction={hasFilters ? clearAllFilters : (isManager ? openNew : undefined)}
+                    />
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table></div>
         )}
@@ -240,6 +279,9 @@ export default function Products() {
 
       {viewing && (
         <Modal variant="dialog" title={viewing.name} subtitle={viewing.code} onClose={() => setViewing(null)}>
+          <div className="status-bar">
+            <Badge value={viewing.isActive ? 'ActiveState' : 'InactiveState'} label={viewing.isActive ? 'Đang bán' : 'Ngừng bán'} />
+          </div>
           <div className="detail-grid">
             <div className="detail-item"><div className="k">Đơn vị</div><div className="v">{viewing.unit}</div></div>
             <div className="detail-item"><div className="k">Đơn giá</div><div className="v">{money(viewing.unitPrice)}</div></div>
@@ -269,7 +311,7 @@ export default function Products() {
                 </Field>
               </div>
               <Field label="Đơn giá (₫) *">
-                <input type="number" min={0} step="1000" required value={f.unitPrice} onChange={(e) => patch({ unitPrice: Number(e.target.value) })} />
+                <input type="number" min={0} step="any" required value={f.unitPrice} onChange={(e) => patch({ unitPrice: e.target.value })} />
               </Field>
               <Field label="Trạng thái">
                 <label className="check-row">

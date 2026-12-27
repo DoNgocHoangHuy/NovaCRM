@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { lazy } from 'react'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './auth/useAuth'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import Layout from './components/Layout'
@@ -22,6 +22,7 @@ const RecycleBin = lazy(() => import('./pages/RecycleBin'))
 
 export default function App() {
   const { user, initializing, isManager } = useAuth()
+  const location = useLocation()
 
   if (initializing) {
     return (
@@ -32,13 +33,15 @@ export default function App() {
   }
 
   if (!user) {
+    const target = `${location.pathname}${location.search}`
+    const redirectState = target && target !== '/' && target !== '/login' ? { from: target } : undefined
     return (
       <ErrorBoundary>
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route path="*" element={<Navigate to="/login" replace state={redirectState} />} />
         </Routes>
       </ErrorBoundary>
     )
@@ -46,26 +49,27 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <Suspense fallback={<Loading />}>
-        <Routes>
-          <Route element={<Layout />}>
-            <Route index element={<Dashboard />} />
-            <Route path="customers" element={<Customers />} />
-            <Route path="pipeline" element={<Pipeline />} />
-            <Route path="quotes" element={<Quotes />} />
-            <Route path="contracts" element={<Contracts />} />
-            <Route path="activities" element={<Activities />} />
-            <Route path="products" element={<Products />} />
-            <Route path="kpi" element={<Kpi />} />
-            <Route path="reports" element={<Reports />} />
-            <Route path="employees" element={<Employees />} />
-            <Route path="audit-logs" element={isManager ? <AuditLogs /> : <ForbiddenPage />} />
-            <Route path="recycle-bin" element={isManager ? <RecycleBin /> : <ForbiddenPage />} />
-            <Route path="403" element={<ForbiddenPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Route>
-        </Routes>
-      </Suspense>
+      <Routes>
+        <Route path="/login" element={<Navigate to="/" replace />} />
+        <Route path="/forgot-password" element={<Navigate to="/" replace />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route element={<Layout />}>
+          <Route index element={<Dashboard />} />
+          <Route path="customers" element={<Customers />} />
+          <Route path="pipeline" element={<Pipeline />} />
+          <Route path="quotes" element={<Quotes />} />
+          <Route path="contracts" element={<Contracts />} />
+          <Route path="activities" element={<Activities />} />
+          <Route path="products" element={<Products />} />
+          <Route path="kpi" element={<Kpi />} />
+          <Route path="reports" element={<Reports />} />
+          <Route path="employees" element={<Employees />} />
+          <Route path="audit-logs" element={isManager ? <AuditLogs /> : <ForbiddenPage />} />
+          <Route path="recycle-bin" element={isManager ? <RecycleBin /> : <ForbiddenPage />} />
+          <Route path="403" element={<ForbiddenPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Routes>
     </ErrorBoundary>
   )
 }

@@ -44,9 +44,11 @@
   .topbar-date { display: none; }
   .user-text { display: none; }
   .stats { grid-template-columns: 1fr; }
-  .form-grid { grid-template-columns: 1fr; }
-  .span2 { grid-column: auto; }
+  .form-grid, .detail-grid { grid-template-columns: 1fr; }
+  .span2, .detail-item.span2 { grid-column: auto; }
   .cmd-trigger span, .cmd-trigger kbd { display: none; }
+  .popover { position: fixed; left: 12px; right: 12px; top: 58px; width: auto; }
   .login-form-wrap { padding: 24px 16px; }
   .login-card { padding: 28px 20px; }
+  .demo-pills { grid-template-columns: 1fr; }
 }

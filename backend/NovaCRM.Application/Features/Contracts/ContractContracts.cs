@@ -47,6 +47,7 @@ public class ContractPaymentRequest
     [StringLength(100)] public string? InvoiceNumber { get; set; }
     [StringLength(100)] public string? PaymentMethod { get; set; }
     [StringLength(1000)] public string? Notes { get; set; }
+    public string? RowVersion { get; set; }
 }
 
 public class MarkPaymentPaidRequest

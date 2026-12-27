@@ -27,11 +27,11 @@ public class KpiService(IApplicationDbContext db, ICurrentUser user) : IKpiServi
             .ToListAsync(ct);
 
         var targets = await db.SalesTargets
-            .Where(t => t.Year == year && t.Month == month)
+            .Where(t => t.Year == year && t.Month == month && (all || t.EmployeeId == emp))
             .ToDictionaryAsync(t => t.EmployeeId, t => t.TargetAmount, ct);
 
         var won = (await db.Opportunities
-                .Where(o => o.Stage == OpportunityStage.Won && o.ActualCloseDate >= start && o.ActualCloseDate < end)
+                .Where(o => o.Stage == OpportunityStage.Won && o.ActualCloseDate >= start && o.ActualCloseDate < end && (all || o.OwnerId == emp))
                 .GroupBy(o => o.OwnerId)
                 .Select(g => new { OwnerId = g.Key, Revenue = g.Sum(x => x.Amount), Deals = g.Count() })
                 .ToListAsync(ct))
@@ -39,7 +39,7 @@ public class KpiService(IApplicationDbContext db, ICurrentUser user) : IKpiServi
             .ToDictionary(x => x.OwnerId!.Value);
 
         var open = (await db.Opportunities
-                .Where(o => o.Stage != OpportunityStage.Won && o.Stage != OpportunityStage.Lost)
+                .Where(o => o.Stage != OpportunityStage.Won && o.Stage != OpportunityStage.Lost && (all || o.OwnerId == emp))
                 .GroupBy(o => o.OwnerId)
                 .Select(g => new { OwnerId = g.Key, Count = g.Count(), Value = g.Sum(x => x.Amount) })
                 .ToListAsync(ct))
@@ -62,6 +62,8 @@ public class KpiService(IApplicationDbContext db, ICurrentUser user) : IKpiServi
         if (year is < 2000 or > 2100) throw new DomainException("Năm không hợp lệ.");
         if (!user.CanViewAll && employeeId != user.EmployeeId)
             throw new ForbiddenException("Bạn chỉ được xem KPI của chính mình.");
+        if (!await db.Employees.AnyAsync(e => e.Id == employeeId, ct))
+            throw new NotFoundException("nhân viên", employeeId);
 
         var start = BusinessTime.StartOfYearUtc(year);
         var end = BusinessTime.StartOfYearUtc(year + 1);
@@ -92,8 +94,8 @@ public class KpiService(IApplicationDbContext db, ICurrentUser user) : IKpiServi
     {
         ValidatePeriod(request.Year, request.Month);
 
-        var employee = await db.Employees.FirstOrDefaultAsync(e => e.Id == request.EmployeeId, ct)
-            ?? throw new NotFoundException("nhân viên", request.EmployeeId);
+        var employee = await db.Employees.FirstOrDefaultAsync(e => e.Id == request.EmployeeId && e.IsActive, ct)
+            ?? throw new NotFoundException("nhân viên đang hoạt động", request.EmployeeId);
 
         var target = await db.SalesTargets.FirstOrDefaultAsync(
             t => t.EmployeeId == request.EmployeeId && t.Year == request.Year && t.Month == request.Month, ct);

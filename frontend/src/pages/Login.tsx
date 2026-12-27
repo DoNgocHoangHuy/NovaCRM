@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, errorMessage } from '../api/client'
 import type { ForgotPasswordResponse } from '../api/types'
 import { useAuth } from '../auth/useAuth'
@@ -45,6 +45,9 @@ function AuthShell({ children }: { children: ReactNode }) {
 export default function Login() {
   const { login } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const fromRaw = (location.state as { from?: string } | null)?.from
+  const redirectTo = fromRaw && fromRaw.startsWith('/') && !fromRaw.startsWith('//') ? fromRaw : '/'
   const [email, setEmail] = useState(demoAccounts[0]?.email ?? '')
   const [password, setPassword] = useState('')
   const [showPwd, setShowPwd] = useState(false)
@@ -56,7 +59,7 @@ export default function Login() {
     setError(null)
     try {
       await login(targetEmail, targetPassword)
-      navigate('/', { replace: true })
+      navigate(redirectTo, { replace: true })
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -101,12 +104,13 @@ export default function Login() {
 
         <div className="field">
           <div className="pwd-label-row">
-            <span>Mật khẩu</span>
+            <label htmlFor="login-password">Mật khẩu</label>
             <Link to="/forgot-password" className="text-link">Quên mật khẩu?</Link>
           </div>
           <div className="input-icon-wrap pwd-wrap">
             <span className="input-lead-icon"><Icon name="key" size={16} /></span>
             <input
+              id="login-password"
               type={showPwd ? 'text' : 'password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}

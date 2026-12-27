@@ -19,8 +19,14 @@ public class AuditLogService(IApplicationDbContext db) : IAuditLogService
         }
         if (!string.IsNullOrWhiteSpace(query.EntityType)) q = q.Where(x => x.EntityType == query.EntityType);
         if (!string.IsNullOrWhiteSpace(query.Action)) q = q.Where(x => x.Action == query.Action);
-        if (query.From is { } from) q = q.Where(x => x.CreatedAt >= from);
-        if (query.To is { } to) q = q.Where(x => x.CreatedAt <= to);
+        if (query.From is { } from) q = q.Where(x => x.CreatedAt >= BusinessTime.NormalizeToUtc(from));
+        if (query.To is { } to)
+        {
+            var normalizedTo = to.TimeOfDay == TimeSpan.Zero && to.Kind == DateTimeKind.Unspecified
+                ? BusinessTime.StartOfDayUtc(DateOnly.FromDateTime(to)).AddDays(1).AddTicks(-1)
+                : BusinessTime.NormalizeToUtc(to);
+            q = q.Where(x => x.CreatedAt <= normalizedTo);
+        }
 
         var ordered = (query.SortBy?.ToLowerInvariant()) switch
         {

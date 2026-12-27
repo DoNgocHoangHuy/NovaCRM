@@ -9,11 +9,12 @@ namespace NovaCRM.Application.Features.Notes;
 public class NoteService(
     IApplicationDbContext db,
     ICurrentUser user,
+    IIdentityUserService identityUsers,
     IRealtimeNotifier? realtime = null) : INoteService
 {
     private static readonly HashSet<string> AllowedEntityTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Customer", "Opportunity", "Contract"
+        "Customer", "Opportunity", "Contract", "Quote"
     };
 
     public async Task<IReadOnlyList<NoteDto>> ListAsync(string entityType, Guid entityId, CancellationToken ct = default)
@@ -33,9 +34,30 @@ public class NoteService(
     public async Task<NoteDto> CreateAsync(CreateNoteRequest request, CancellationToken ct = default)
     {
         var type = NormalizeType(request.EntityType);
-        await EnsureEntityAccessibleAsync(type, request.EntityId, ct);
+        var ownerEmployeeId = await EnsureEntityAccessibleAsync(type, request.EntityId, ct);
 
-        var mentionedIds = request.MentionedEmployeeIds?.Distinct().ToList() ?? [];
+        var requestedMentionIds = request.MentionedEmployeeIds?.Distinct().Take(50).ToList() ?? [];
+        var validMentionEmployees = requestedMentionIds.Count == 0
+            ? []
+            : await db.Employees
+                .Where(e => requestedMentionIds.Contains(e.Id) && e.IsActive)
+                .Select(e => new { e.Id, e.UserId })
+                .ToListAsync(ct);
+
+        // Chỉ giữ các @mention là Quản trị/Quản lý hoặc người phụ trách bản ghi để tránh rò rỉ dữ liệu xuyên quyền RBAC
+        var roleMap = await identityUsers.GetRolesByUserIdsAsync(
+            validMentionEmployees.Where(e => e.UserId != null).Select(e => e.UserId!), ct);
+        var allowedMentions = validMentionEmployees
+            .Where(e =>
+            {
+                if (e.Id == ownerEmployeeId) return true;
+                if (e.UserId is null) return false;
+                var roles = roleMap.GetValueOrDefault(e.UserId, []);
+                return roles.Contains(Roles.Admin) || roles.Contains(Roles.Manager);
+            })
+            .ToList();
+
+        var mentionedIds = allowedMentions.Select(e => e.Id).ToList();
         var note = new EntityNote
         {
             EntityType = type,
@@ -51,16 +73,11 @@ public class NoteService(
         db.EntityNotes.Add(note);
         await db.SaveChangesAsync(ct);
 
-        if (realtime is not null && mentionedIds.Count > 0)
+        if (realtime is not null && allowedMentions.Count > 0)
         {
-            var mentionedUserIds = await db.Employees
-                .Where(e => mentionedIds.Contains(e.Id) && e.UserId != null)
-                .Select(e => e.UserId!)
-                .ToListAsync(ct);
-
-            foreach (var uid in mentionedUserIds)
+            foreach (var emp in allowedMentions.Where(e => e.UserId != null && e.UserId != user.UserId))
             {
-                await realtime.NotifyUserAsync(uid, "NotificationUpdated", new
+                await realtime.NotifyUserAsync(emp.UserId!, "NotificationUpdated", new
                 {
                     reason = "mention",
                     author = note.AuthorName,
@@ -103,18 +120,31 @@ public class NoteService(
         return match ?? throw new DomainException($"Không hỗ trợ ghi chú cho loại '{entityType}'.");
     }
 
-    private async Task EnsureEntityAccessibleAsync(string type, Guid id, CancellationToken ct)
+    private async Task<Guid?> EnsureEntityAccessibleAsync(string type, Guid id, CancellationToken ct)
     {
         var all = user.CanViewAll;
         var emp = user.EmployeeId;
-        var exists = type switch
+        switch (type)
         {
-            "Customer" => await db.Customers.AnyAsync(c => c.Id == id && (all || c.OwnerId == emp), ct),
-            "Opportunity" => await db.Opportunities.AnyAsync(o => o.Id == id && (all || o.OwnerId == emp), ct),
-            "Contract" => await db.Contracts.AnyAsync(c => c.Id == id && (all || c.Customer.OwnerId == emp), ct),
-            _ => false
-        };
-        if (!exists) throw new NotFoundException(type, id);
+            case "Customer":
+                var c = await db.Customers.Where(x => x.Id == id && (all || x.OwnerId == emp)).Select(x => new { x.OwnerId }).FirstOrDefaultAsync(ct)
+                    ?? throw new NotFoundException(type, id);
+                return c.OwnerId;
+            case "Opportunity":
+                var o = await db.Opportunities.Where(x => x.Id == id && (all || x.OwnerId == emp)).Select(x => new { x.OwnerId }).FirstOrDefaultAsync(ct)
+                    ?? throw new NotFoundException(type, id);
+                return o.OwnerId;
+            case "Contract":
+                var con = await db.Contracts.Where(x => x.Id == id && (all || x.Customer.OwnerId == emp)).Select(x => new { x.Customer.OwnerId }).FirstOrDefaultAsync(ct)
+                    ?? throw new NotFoundException(type, id);
+                return con.OwnerId;
+            case "Quote":
+                var q = await db.Quotes.Where(x => x.Id == id && (all || x.Customer.OwnerId == emp)).Select(x => new { x.Customer.OwnerId }).FirstOrDefaultAsync(ct)
+                    ?? throw new NotFoundException(type, id);
+                return q.OwnerId;
+            default:
+                throw new NotFoundException(type, id);
+        }
     }
 
     private static NoteDto ToDto(EntityNote n)

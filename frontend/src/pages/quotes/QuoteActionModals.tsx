@@ -3,7 +3,7 @@ import type { QuoteDetail } from '../../api/types'
 import { ErrorBox, Field, Modal } from '../../components/ui'
 import { money } from '../../format'
 
-export type ApprovalModalState = { id: string; code: string; mode: 'approve' | 'reject'; note: string }
+export type ApprovalModalState = { id: string; code: string; mode: 'approve' | 'reject'; note: string; rowVersion?: string | null }
 export type EmailModalState = { id: string; code: string; recipientEmail: string; customMessage: string }
 export type ConvertFormState = { title: string; startDate: string; endDate: string; paymentTerms: string }
 

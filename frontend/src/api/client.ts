@@ -114,7 +114,8 @@ async function toError(res: Response): Promise<ApiError> {
   if (res.status === 409) message = 'Dữ liệu đã bị thay đổi bởi người khác hoặc bị xung đột. Vui lòng tải lại.'
   try {
     const p = (await res.json()) as { detail?: string; title?: string; errors?: Record<string, string[]> }
-    if (p.errors) message = Object.values(p.errors).flat().join(' ')
+    const fieldErrors = p.errors ? Object.values(p.errors).flat().filter(Boolean) : []
+    if (fieldErrors.length > 0) message = fieldErrors.join(' ')
     else message = p.detail ?? p.title ?? message
   } catch {
     /* phản hồi không phải JSON */
@@ -178,8 +179,18 @@ export async function downloadFile(path: string, fallbackName: string, query?: Q
   if (!res.ok) throw await toError(res)
 
   const disp = res.headers.get('content-disposition') ?? ''
-  const match = /filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i.exec(disp)
-  const fileName = match ? decodeURIComponent(match[1]) : fallbackName
+  const utf8Match = /filename\*\s*=\s*UTF-8''([^;\r\n]+)/i.exec(disp)
+  const asciiMatch = /filename\s*=\s*"?([^";\r\n]+)"?/i.exec(disp)
+  let fileName = fallbackName
+  if (utf8Match?.[1]) {
+    try {
+      fileName = decodeURIComponent(utf8Match[1].trim())
+    } catch {
+      fileName = utf8Match[1].trim()
+    }
+  } else if (asciiMatch?.[1]) {
+    fileName = asciiMatch[1].trim()
+  }
 
   const blob = await res.blob()
   const url = URL.createObjectURL(blob)
@@ -189,7 +200,7 @@ export async function downloadFile(path: string, fallbackName: string, query?: Q
   document.body.appendChild(a)
   a.click()
   a.remove()
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export function isAbortError(e: unknown): boolean {

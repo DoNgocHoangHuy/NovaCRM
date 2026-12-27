@@ -3,7 +3,7 @@ import type { Opportunity, Product } from '../../api/types'
 import { CustomerCombobox } from '../../components/AsyncCombobox'
 import { Icon } from '../../components/icons'
 import { ErrorBox, Field, Modal } from '../../components/ui'
-import { money } from '../../format'
+import { money, percent } from '../../format'
 import { lineTotal, makeRow } from './quoteForm'
 import type { LineRow, QuoteForm } from './quoteForm'
 
@@ -44,7 +44,7 @@ export function QuoteFormModal({
         {formNeedsApproval && (
           <div className="alert error">
             <Icon name="alert" size={16} />
-            <span>Lưu ý: Chiết khấu cao nhất ({maxFormDiscount}%) vượt 15% hoặc tổng giá trị đạt ≥ 500 triệu — Sales cần gửi Quản lý duyệt trước khi gửi khách.</span>
+            <span>Lưu ý: Chiết khấu cao nhất ({percent(maxFormDiscount)}) vượt 15% hoặc tổng giá trị đạt ≥ 500 triệu — Sales cần gửi Quản lý duyệt trước khi gửi khách.</span>
           </div>
         )}
         <div className="form-grid">
@@ -59,7 +59,7 @@ export function QuoteFormModal({
           <Field label="Cơ hội bán hàng">
             <select value={form.opportunityId} disabled={!form.customerId} onChange={(e) => onChange({ ...form, opportunityId: e.target.value })}>
               <option value="">— Không liên kết —</option>
-              {customerOpps.map((o) => <option key={o.id} value={o.id}>{o.code} · {o.title}</option>)}
+              {customerOpps.map((o) => <option key={o.id} value={o.id}>{o.code} - {o.title}</option>)}
             </select>
           </Field>
           <Field label="Ngày lập">
@@ -69,7 +69,7 @@ export function QuoteFormModal({
             <input type="date" required value={form.validUntil} onChange={(e) => onChange({ ...form, validUntil: e.target.value })} />
           </Field>
           <Field label="Thuế VAT (%)">
-            <input type="number" min={0} max={100} step="0.5" value={form.taxPercent} onChange={(e) => onChange({ ...form, taxPercent: e.target.value })} />
+            <input type="number" min={0} max={100} step="any" value={form.taxPercent} onChange={(e) => onChange({ ...form, taxPercent: e.target.value })} />
           </Field>
           <Field label="Ghi chú">
             <input placeholder="Điều kiện giao hàng, thanh toán…" value={form.notes} onChange={(e) => onChange({ ...form, notes: e.target.value })} />
@@ -115,14 +115,14 @@ export function QuoteFormModal({
                         onChange={(e) => onUpdateItem(row.key, { quantity: e.target.value })} />
                     </td>
                     <td>
-                      <input type="number" min={0} step="1000" required value={row.unitPrice}
+                      <input type="number" min={0} step="any" required aria-label="Đơn giá" value={row.unitPrice}
                         onChange={(e) => onUpdateItem(row.key, { unitPrice: e.target.value })} />
                     </td>
                     <td>
-                      <input type="number" min={0} max={100} step="any" value={row.discountPercent}
+                      <input type="number" min={0} max={100} step="any" aria-label="Chiết khấu %" value={row.discountPercent}
                         onChange={(e) => onUpdateItem(row.key, { discountPercent: e.target.value })} />
                     </td>
-                    <td className="right nowrap"><strong>{money(lineTotal(row))}</strong></td>
+                    <td className="right nowrap num"><strong>{money(lineTotal(row))}</strong></td>
                     <td>
                       {form.items.length > 1 && (
                         <button type="button" className="icon-btn" aria-label="Xoá dòng"
@@ -139,9 +139,9 @@ export function QuoteFormModal({
         </div>
 
         <div className="totals-card">
-          <div className="totals-row"><span className="muted">Tạm tính</span><span>{money(subTotal)}</span></div>
-          <div className="totals-row"><span className="muted">Thuế VAT ({taxPct}%)</span><span>{money(taxAmt)}</span></div>
-          <div className="totals-row grand"><span>Tổng cộng</span><span>{money(grandTotal)}</span></div>
+          <div className="totals-row"><span className="muted">Tạm tính</span><span className="num">{money(subTotal)}</span></div>
+          <div className="totals-row"><span className="muted">Thuế VAT ({percent(taxPct)})</span><span className="num">{money(taxAmt)}</span></div>
+          <div className="totals-row grand"><span>Tổng cộng</span><span className="num">{money(grandTotal)}</span></div>
         </div>
 
         <div className="modal-foot">

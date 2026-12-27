@@ -1,7 +1,9 @@
+using System.Text.Json;
 using NovaCRM.Application.Common;
 using NovaCRM.Application.Common.Interfaces;
 using NovaCRM.Domain.Common;
 using NovaCRM.Domain.Entities;
+using NovaCRM.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace NovaCRM.Application.Features.Employees;
@@ -47,7 +49,7 @@ public class EmployeeService(
 
     public async Task<EmployeeDto> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
-        var e = await db.Employees.FirstOrDefaultAsync(x => x.Id == id, ct)
+        var e = await db.Employees.FirstOrDefaultAsync(x => x.Id == id && (user.CanViewAll || x.IsActive), ct)
             ?? throw new NotFoundException("nhân viên", id);
         var roles = e.UserId is not null
             ? (await identityUsers.GetRolesByUserIdsAsync([e.UserId], ct)).GetValueOrDefault(e.UserId, [])
@@ -60,13 +62,13 @@ public class EmployeeService(
         var e = await db.Employees.FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException("nhân viên", id);
 
+        IReadOnlyList<string> previousRoles = e.UserId is not null
+            ? (await identityUsers.GetRolesByUserIdsAsync([e.UserId], ct)).GetValueOrDefault(e.UserId, [])
+            : [];
+
         // Ngăn Manager chỉnh sửa hoặc vô hiệu hoá tài khoản Admin
-        if (!user.IsAdmin && e.UserId is not null)
-        {
-            var targetRoles = (await identityUsers.GetRolesByUserIdsAsync([e.UserId], ct)).GetValueOrDefault(e.UserId, []);
-            if (targetRoles.Contains(Roles.Admin, StringComparer.OrdinalIgnoreCase))
-                throw new ForbiddenException("Quản lý không có quyền chỉnh sửa hoặc vô hiệu hoá tài khoản Quản trị viên.");
-        }
+        if (!user.IsAdmin && previousRoles.Contains(Roles.Admin, StringComparer.OrdinalIgnoreCase))
+            throw new ForbiddenException("Quản lý không có quyền chỉnh sửa hoặc vô hiệu hoá tài khoản Quản trị viên.");
 
         if (!string.IsNullOrWhiteSpace(request.Role))
         {
@@ -80,9 +82,13 @@ public class EmployeeService(
         {
             if (e.Id == user.EmployeeId)
                 throw new DomainException("Bạn không thể tự vô hiệu hoá chính mình.");
-            // Chặn vô hiệu hoá khi còn khách hàng đang phụ trách để tránh "mồ côi" dữ liệu.
+            // Chặn vô hiệu hoá khi còn khách hàng, cơ hội mở hoặc lịch chăm sóc đang phụ trách để tránh mồ côi dữ liệu.
             if (await db.Customers.AnyAsync(c => c.OwnerId == id, ct))
                 throw new ConflictException("Nhân viên còn khách hàng đang phụ trách. Hãy chuyển giao trước khi vô hiệu hoá.");
+            if (await db.Opportunities.AnyAsync(o => o.OwnerId == id && o.Stage != OpportunityStage.Won && o.Stage != OpportunityStage.Lost, ct))
+                throw new ConflictException("Nhân viên còn cơ hội bán hàng đang mở. Hãy chuyển giao trước khi vô hiệu hoá.");
+            if (await db.Activities.AnyAsync(a => a.AssignedToId == id && a.Status == ActivityStatus.Planned, ct))
+                throw new ConflictException("Nhân viên còn lịch chăm sóc dự kiến chưa hoàn thành. Hãy chuyển giao trước khi vô hiệu hoá.");
         }
 
         db.SetOriginalRowVersion(e, request.RowVersion);
@@ -91,6 +97,28 @@ public class EmployeeService(
         e.Department = string.IsNullOrWhiteSpace(request.Department) ? null : request.Department.Trim();
         e.Position = string.IsNullOrWhiteSpace(request.Position) ? null : request.Position.Trim();
         e.IsActive = request.IsActive;
+
+        var oldRoleStr = string.Join(", ", previousRoles);
+        var roleWillChange = !string.IsNullOrWhiteSpace(request.Role)
+            && (!previousRoles.Contains(request.Role, StringComparer.Ordinal) || previousRoles.Count > 1);
+
+        if (roleWillChange)
+        {
+            db.AuditLogs.Add(new AuditLog
+            {
+                UserId = user.UserId,
+                UserName = user.FullName ?? "Quản trị viên",
+                Action = "RoleChanged",
+                EntityType = "Employee",
+                EntityId = e.Id.ToString(),
+                EntityCode = e.Code,
+                Summary = $"Đổi vai trò nhân viên '{e.FullName}' ({e.Code}): {oldRoleStr} → {request.Role}",
+                OldValues = JsonSerializer.Serialize(new { Role = oldRoleStr }),
+                NewValues = JsonSerializer.Serialize(new { Role = request.Role }),
+                ChangedFields = "Role",
+                CreatedAt = DateTime.UtcNow
+            });
+        }
 
         await db.SaveChangesAsync(ct);
 

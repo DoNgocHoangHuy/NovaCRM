@@ -26,6 +26,8 @@ public class SmtpEmailSender(
 {
     private readonly SmtpSettings _cfg = options.Value;
 
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(_cfg.Host) || env.IsDevelopment();
+
     public async Task SendAsync(string toEmail, string subject, string htmlBody, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(_cfg.Host))
@@ -55,7 +57,8 @@ public class SmtpEmailSender(
 
         using var client = new SmtpClient(_cfg.Host, _cfg.Port)
         {
-            EnableSsl = _cfg.EnableSsl
+            EnableSsl = _cfg.EnableSsl,
+            Timeout = 15_000
         };
         if (!string.IsNullOrWhiteSpace(_cfg.Username))
             client.Credentials = new NetworkCredential(_cfg.Username, _cfg.Password);

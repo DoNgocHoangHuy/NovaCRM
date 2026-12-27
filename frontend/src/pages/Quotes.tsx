@@ -8,7 +8,7 @@ import type {
 import { useAuth } from '../auth/useAuth'
 import { Icon } from '../components/icons'
 import {
-  Badge, EmptyState, ErrorBox, FilterChips, Loading, PageHeader, Pagination, SearchBox, SortableTh, TableSkeleton,
+  Badge, EmptyState, ErrorBox, FilterChips, PageHeader, Pagination, SearchBox, SortableTh, TableSkeleton,
 } from '../components/ui'
 import type { ActiveFilter } from '../components/ui'
 import { useConfirm } from '../components/useConfirm'
@@ -64,7 +64,7 @@ export default function Quotes() {
   const products = useApi((signal) => api<Paged<Product>>('/api/products', { query: { pageSize: 200, isActive: true }, signal }), [])
 
   const [detail, setDetail] = useState<QuoteDetail | null>(null)
-  const [detailLoading, setDetailLoading] = useState(false)
+  const [actionBusy, setActionBusy] = useState(false)
   const [form, setForm] = useState<QuoteForm | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -85,14 +85,11 @@ export default function Quotes() {
 
   async function openDetail(id: string) {
     setActionError(null)
-    setDetailLoading(true)
     try {
       const q = await api<QuoteDetail>(`/api/quotes/${id}`)
       setDetail(q)
     } catch (err) {
       setActionError(errorMessage(err))
-    } finally {
-      setDetailLoading(false)
     }
   }
 
@@ -187,6 +184,8 @@ export default function Quotes() {
   }
 
   async function changeStatus(id: string, next: QuoteStatus) {
+    if (actionBusy) return
+    setActionBusy(true)
     try {
       setActionError(null)
       const updated = await api<QuoteDetail>(`/api/quotes/${id}/status`, { method: 'PATCH', body: { status: next } })
@@ -195,10 +194,14 @@ export default function Quotes() {
       list.reload()
     } catch (err) {
       setActionError(errorMessage(err))
+    } finally {
+      setActionBusy(false)
     }
   }
 
   async function submitApproval(id: string) {
+    if (actionBusy) return
+    setActionBusy(true)
     try {
       setActionError(null)
       const updated = await api<QuoteDetail>(`/api/quotes/${id}/submit-approval`, { method: 'POST' })
@@ -207,6 +210,24 @@ export default function Quotes() {
       list.reload()
     } catch (err) {
       setActionError(errorMessage(err))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function cloneQuote(id: string) {
+    if (actionBusy) return
+    setActionBusy(true)
+    try {
+      setActionError(null)
+      const cloned = await api<QuoteDetail>(`/api/quotes/${id}/clone`, { method: 'POST' })
+      setDetail(cloned)
+      toast.success(`Đã nhân bản thành báo giá nháp ${cloned.code}.`)
+      list.reload()
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setActionBusy(false)
     }
   }
 
@@ -218,7 +239,7 @@ export default function Quotes() {
       const endpoint = approvalModal.mode === 'approve' ? 'approve' : 'reject-approval'
       const updated = await api<QuoteDetail>(`/api/quotes/${approvalModal.id}/${endpoint}`, {
         method: 'POST',
-        body: { note: approvalModal.note.trim() || null },
+        body: { note: approvalModal.note.trim() || null, rowVersion: approvalModal.rowVersion ?? null },
       })
       setDetail(updated)
       setApprovalModal(null)
@@ -376,7 +397,7 @@ export default function Quotes() {
                     ) : <span className="muted">—</span>}
                   </td>
                   <td className="right nowrap" onClick={(e) => e.stopPropagation()}>
-                    {(q.status === 'Draft' || q.status === 'PendingApproval') && (
+                    {q.status === 'Draft' && (
                       <button type="button" className="btn small" onClick={() => void openEditById(q.id)}>Sửa</button>
                     )}{' '}
                     {q.status !== 'Accepted' && (
@@ -402,19 +423,19 @@ export default function Quotes() {
         {list.data && <Pagination page={list.data.page} totalPages={list.data.totalPages} total={list.data.totalCount} onChange={(p) => updateParam({ page: String(p) })} />}
       </div>
 
-      {detailLoading && <Loading />}
-
       {detail && (
         <QuoteDetailModal
           detail={detail}
           isManager={isManager}
           actionError={actionError}
+          actionBusy={actionBusy}
           onClose={() => setDetail(null)}
           onOpenEmail={(q) => setEmailModal({ id: q.id, code: q.code, recipientEmail: q.customerEmail ?? '', customMessage: '' })}
           onSubmitApproval={(id) => void submitApproval(id)}
-          onOpenApprovalModal={(q, mode) => setApprovalModal({ id: q.id, code: q.code, mode, note: '' })}
+          onOpenApprovalModal={(q, mode) => setApprovalModal({ id: q.id, code: q.code, mode, note: '', rowVersion: q.rowVersion })}
           onChangeStatus={(id, next) => void changeStatus(id, next)}
           onEdit={(id) => void openEditById(id)}
+          onClone={(id) => void cloneQuote(id)}
           onConvert={openConvert}
           onDelete={(id, code) => void removeQuote(id, code)}
         />

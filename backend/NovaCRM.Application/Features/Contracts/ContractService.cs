@@ -28,9 +28,9 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
         if (query.CustomerId is { } cid) q = q.Where(c => c.CustomerId == cid);
         if (query.ExpiringInDays is { } days)
         {
-            var now = DateTime.UtcNow;
-            var until = now.AddDays(days);
-            q = q.Where(c => c.Status == ContractStatus.Active && c.EndDate != null && c.EndDate >= now && c.EndDate <= until);
+            var todayStart = BusinessTime.TodayStartUtc();
+            var until = todayStart.AddDays(days + 1);
+            q = q.Where(c => c.Status == ContractStatus.Active && c.EndDate != null && c.EndDate >= todayStart && c.EndDate < until);
         }
 
         var ordered = (query.SortBy?.ToLowerInvariant()) switch
@@ -104,8 +104,8 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
             throw new DomainException("Chỉ có thể tạo hợp đồng từ báo giá đã được khách hàng chấp nhận.");
         if (await db.Contracts.AnyAsync(c => c.QuoteId == quoteId, ct))
             throw new ConflictException("Báo giá này đã được dùng để tạo hợp đồng.");
-        if (request.EndDate is { } end && end < request.StartDate)
-            throw new DomainException("Ngày kết thúc phải sau ngày bắt đầu.");
+        if (request.EndDate is { } end && BusinessTime.ToVietnamDate(end) < BusinessTime.ToVietnamDate(request.StartDate))
+            throw new DomainException("Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.");
 
         var contract = new Contract
         {
@@ -115,8 +115,8 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
             OpportunityId = quote.OpportunityId,
             QuoteId = quote.Id,
             Value = quote.Total,
-            StartDate = request.StartDate,
-            EndDate = request.EndDate,
+            StartDate = BusinessTime.NormalizeToUtc(request.StartDate),
+            EndDate = request.EndDate.HasValue ? BusinessTime.NormalizeToUtc(request.EndDate.Value) : null,
             PaymentTerms = string.IsNullOrWhiteSpace(request.PaymentTerms) ? null : request.PaymentTerms.Trim(),
             Status = ContractStatus.Draft
         };
@@ -133,6 +133,9 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
         if (contract.Status is ContractStatus.Completed or ContractStatus.Terminated)
             throw new DomainException("Hợp đồng đã kết thúc, không thể chỉnh sửa.");
 
+        if ((contract.Status == ContractStatus.Active || contract.QuoteId.HasValue) && contract.CustomerId != request.CustomerId)
+            throw new DomainException("Không thể thay đổi khách hàng của hợp đồng đã kích hoạt hoặc được tạo từ báo giá.");
+
         db.SetOriginalRowVersion(contract, request.RowVersion);
         await ValidateAsync(request, ct);
 
@@ -140,7 +143,7 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
             .Where(p => p.ContractId == id && p.Status != PaymentStatus.Cancelled)
             .SumAsync(p => (decimal?)p.Amount, ct) ?? 0m;
         if (request.Value < scheduledPayments)
-            throw new DomainException($"Giá trị hợp đồng ({request.Value:N0} đ) không thể nhỏ hơn tổng các đợt thanh toán đã lập ({scheduledPayments:N0} đ).");
+            throw new DomainException($"Giá trị hợp đồng ({BusinessTime.FormatMoney(request.Value)}) không thể nhỏ hơn tổng các đợt thanh toán đã lập ({BusinessTime.FormatMoney(scheduledPayments)}).");
 
         var preservedSignedDate = contract.Status == ContractStatus.Active ? contract.SignedDate : null;
         Apply(contract, request);
@@ -179,11 +182,17 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
 
     public async Task DeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var contract = await Visible().FirstOrDefaultAsync(c => c.Id == id, ct)
+        var contract = await Visible().Include(x => x.Payments).FirstOrDefaultAsync(c => c.Id == id, ct)
             ?? throw new NotFoundException("hợp đồng", id);
 
         if (contract.Status != ContractStatus.Draft)
             throw new ConflictException("Chỉ có thể xoá hợp đồng ở trạng thái Nháp.");
+
+        if (contract.Payments.Count > 0) db.ContractPayments.RemoveRange(contract.Payments);
+        var notes = await db.EntityNotes.Where(n => n.EntityType == "Contract" && n.EntityId == id).ToListAsync(ct);
+        var attachments = await db.Attachments.Where(a => a.EntityType == "Contract" && a.EntityId == id).ToListAsync(ct);
+        if (notes.Count > 0) db.EntityNotes.RemoveRange(notes);
+        if (attachments.Count > 0) db.Attachments.RemoveRange(attachments);
 
         db.Contracts.Remove(contract);
         await db.SaveChangesAsync(ct);
@@ -193,12 +202,12 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
     public async Task<IReadOnlyList<ContractPaymentDto>> GetPaymentsAsync(Guid contractId, CancellationToken ct = default)
     {
         await EnsureVisibleAsync(contractId, ct);
-        var now = DateTime.UtcNow;
+        var todayStart = BusinessTime.TodayStartUtc();
         var list = await db.ContractPayments
             .Where(p => p.ContractId == contractId)
             .OrderBy(p => p.DueDate)
             .ToListAsync(ct);
-        return list.Select(p => ToPaymentDto(p, now)).ToList();
+        return list.Select(p => ToPaymentDto(p, todayStart)).ToList();
     }
 
     public async Task<ContractPaymentDto> AddPaymentAsync(Guid contractId, ContractPaymentRequest request, CancellationToken ct = default)
@@ -206,74 +215,95 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
         var contract = await Visible().FirstOrDefaultAsync(c => c.Id == contractId, ct)
             ?? throw new NotFoundException("hợp đồng", contractId);
 
+        if (contract.Status is ContractStatus.Completed or ContractStatus.Terminated)
+            throw new DomainException("Không thể thêm đợt thanh toán cho hợp đồng đã hoàn thành hoặc đã chấm dứt.");
+
         var existingSum = await db.ContractPayments
             .Where(p => p.ContractId == contractId && p.Status != PaymentStatus.Cancelled)
             .SumAsync(p => (decimal?)p.Amount, ct) ?? 0m;
         if (existingSum + request.Amount > contract.Value)
             throw new DomainException(
-                $"Tổng các đợt thanh toán ({existingSum + request.Amount:N0} đ) không được vượt giá trị hợp đồng ({contract.Value:N0} đ). Còn lại tối đa {Math.Max(0m, contract.Value - existingSum):N0} đ.");
+                $"Tổng các đợt thanh toán ({BusinessTime.FormatMoney(existingSum + request.Amount)}) không được vượt giá trị hợp đồng ({BusinessTime.FormatMoney(contract.Value)}). Còn lại tối đa {BusinessTime.FormatMoney(Math.Max(0m, contract.Value - existingSum))}.");
 
-        var now = DateTime.UtcNow;
+        var todayStart = BusinessTime.TodayStartUtc();
+        var dueUtc = BusinessTime.NormalizeToUtc(request.DueDate);
         var payment = new ContractPayment
         {
             ContractId = contractId,
             Title = request.Title.Trim(),
             Amount = request.Amount,
-            DueDate = request.DueDate,
-            Status = request.DueDate < now.Date ? PaymentStatus.Overdue : PaymentStatus.Pending,
+            DueDate = dueUtc,
+            Status = dueUtc < todayStart ? PaymentStatus.Overdue : PaymentStatus.Pending,
             InvoiceNumber = string.IsNullOrWhiteSpace(request.InvoiceNumber) ? null : request.InvoiceNumber.Trim(),
             PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? null : request.PaymentMethod.Trim(),
             Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim()
         };
         db.ContractPayments.Add(payment);
         await db.SaveChangesAsync(ct);
-        return ToPaymentDto(payment, now);
+        return ToPaymentDto(payment, todayStart);
     }
 
     public async Task<ContractPaymentDto> UpdatePaymentAsync(Guid contractId, Guid paymentId, ContractPaymentRequest request, CancellationToken ct = default)
     {
         var contract = await Visible().FirstOrDefaultAsync(c => c.Id == contractId, ct)
             ?? throw new NotFoundException("hợp đồng", contractId);
+        if (contract.Status is ContractStatus.Completed or ContractStatus.Terminated)
+            throw new DomainException("Không thể sửa đợt thanh toán của hợp đồng đã hoàn thành hoặc đã chấm dứt.");
+
         var payment = await db.ContractPayments.FirstOrDefaultAsync(p => p.Id == paymentId && p.ContractId == contractId, ct)
             ?? throw new NotFoundException("đợt thanh toán", paymentId);
         if (payment.Status == PaymentStatus.Paid)
             throw new DomainException("Đợt thanh toán đã thu tiền, không thể chỉnh sửa.");
+
+        db.SetOriginalRowVersion(payment, request.RowVersion, required: false);
 
         var otherSum = await db.ContractPayments
             .Where(p => p.ContractId == contractId && p.Id != paymentId && p.Status != PaymentStatus.Cancelled)
             .SumAsync(p => (decimal?)p.Amount, ct) ?? 0m;
         if (otherSum + request.Amount > contract.Value)
             throw new DomainException(
-                $"Tổng các đợt thanh toán ({otherSum + request.Amount:N0} đ) không được vượt giá trị hợp đồng ({contract.Value:N0} đ).");
+                $"Tổng các đợt thanh toán ({BusinessTime.FormatMoney(otherSum + request.Amount)}) không được vượt giá trị hợp đồng ({BusinessTime.FormatMoney(contract.Value)}).");
 
-        var now = DateTime.UtcNow;
+        var todayStart = BusinessTime.TodayStartUtc();
+        var dueUtc = BusinessTime.NormalizeToUtc(request.DueDate);
         payment.Title = request.Title.Trim();
         payment.Amount = request.Amount;
-        payment.DueDate = request.DueDate;
+        payment.DueDate = dueUtc;
         if (payment.Status != PaymentStatus.Cancelled)
-            payment.Status = request.DueDate < now.Date ? PaymentStatus.Overdue : PaymentStatus.Pending;
+            payment.Status = dueUtc < todayStart ? PaymentStatus.Overdue : PaymentStatus.Pending;
         payment.InvoiceNumber = string.IsNullOrWhiteSpace(request.InvoiceNumber) ? null : request.InvoiceNumber.Trim();
         payment.PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? null : request.PaymentMethod.Trim();
         payment.Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim();
 
         await db.SaveChangesAsync(ct);
-        return ToPaymentDto(payment, now);
+        return ToPaymentDto(payment, todayStart);
     }
 
     public async Task<ContractPaymentDto> MarkPaymentPaidAsync(Guid contractId, Guid paymentId, MarkPaymentPaidRequest request, CancellationToken ct = default)
     {
-        await EnsureVisibleAsync(contractId, ct);
+        var contract = await Visible().FirstOrDefaultAsync(c => c.Id == contractId, ct)
+            ?? throw new NotFoundException("hợp đồng", contractId);
+        if (contract.Status == ContractStatus.Terminated)
+            throw new DomainException("Hợp đồng đã chấm dứt, không thể ghi nhận thu tiền.");
+        if (contract.Status == ContractStatus.Draft)
+            throw new DomainException("Hợp đồng đang ở trạng thái Nháp, hãy kích hoạt hiệu lực trước khi ghi nhận thu tiền.");
+
         var payment = await db.ContractPayments.FirstOrDefaultAsync(p => p.Id == paymentId && p.ContractId == contractId, ct)
             ?? throw new NotFoundException("đợt thanh toán", paymentId);
 
-        payment.MarkPaid(request.PaidDate, request.PaymentMethod, request.InvoiceNumber);
+        var paidDateUtc = request.PaidDate.HasValue ? BusinessTime.NormalizeToUtc(request.PaidDate.Value) : (DateTime?)null;
+        payment.MarkPaid(paidDateUtc, request.PaymentMethod, request.InvoiceNumber);
         await db.SaveChangesAsync(ct);
-        return ToPaymentDto(payment, DateTime.UtcNow);
+        return ToPaymentDto(payment, BusinessTime.TodayStartUtc());
     }
 
     public async Task DeletePaymentAsync(Guid contractId, Guid paymentId, CancellationToken ct = default)
     {
-        await EnsureVisibleAsync(contractId, ct);
+        var contract = await Visible().FirstOrDefaultAsync(c => c.Id == contractId, ct)
+            ?? throw new NotFoundException("hợp đồng", contractId);
+        if (contract.Status is ContractStatus.Completed or ContractStatus.Terminated)
+            throw new DomainException("Không thể xoá đợt thanh toán của hợp đồng đã kết thúc.");
+
         var payment = await db.ContractPayments.FirstOrDefaultAsync(p => p.Id == paymentId && p.ContractId == contractId, ct)
             ?? throw new NotFoundException("đợt thanh toán", paymentId);
         if (payment.Status == PaymentStatus.Paid)
@@ -297,8 +327,8 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
         if (!await db.Customers.AnyAsync(c => c.Id == r.CustomerId && (all || c.OwnerId == emp), ct))
             throw new NotFoundException("khách hàng", r.CustomerId);
 
-        if (r.EndDate is { } end && end < r.StartDate)
-            throw new DomainException("Ngày kết thúc phải sau ngày bắt đầu.");
+        if (r.EndDate is { } end && BusinessTime.ToVietnamDate(end) < BusinessTime.ToVietnamDate(r.StartDate))
+            throw new DomainException("Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.");
 
         if (r.OpportunityId is { } oppId &&
             !await db.Opportunities.AnyAsync(o => o.Id == oppId && o.CustomerId == r.CustomerId, ct))
@@ -311,16 +341,16 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
         c.OpportunityId = r.OpportunityId;
         c.Title = r.Title.Trim();
         c.Value = r.Value;
-        c.StartDate = r.StartDate;
-        c.EndDate = r.EndDate;
-        c.SignedDate = r.SignedDate;
+        c.StartDate = BusinessTime.NormalizeToUtc(r.StartDate);
+        c.EndDate = r.EndDate.HasValue ? BusinessTime.NormalizeToUtc(r.EndDate.Value) : null;
+        c.SignedDate = r.SignedDate.HasValue ? BusinessTime.NormalizeToUtc(r.SignedDate.Value) : null;
         c.PaymentTerms = string.IsNullOrWhiteSpace(r.PaymentTerms) ? null : r.PaymentTerms.Trim();
         c.Notes = string.IsNullOrWhiteSpace(r.Notes) ? null : r.Notes.Trim();
     }
 
-    private static ContractPaymentDto ToPaymentDto(ContractPayment p, DateTime now)
+    private static ContractPaymentDto ToPaymentDto(ContractPayment p, DateTime todayStartUtc)
     {
-        var overdue = p.Status == PaymentStatus.Overdue || (p.Status == PaymentStatus.Pending && p.DueDate < now.Date);
+        var overdue = p.Status == PaymentStatus.Overdue || (p.Status == PaymentStatus.Pending && p.DueDate < todayStartUtc);
         return new ContractPaymentDto(
             p.Id, p.ContractId, p.Title, p.Amount, p.DueDate, p.PaidDate,
             overdue && p.Status == PaymentStatus.Pending ? PaymentStatus.Overdue : p.Status,
@@ -329,8 +359,8 @@ public class ContractService(IApplicationDbContext db, ICurrentUser user) : ICon
 
     private static ContractDetail ToDetail(Contract c)
     {
-        var now = DateTime.UtcNow;
-        var payments = c.Payments.OrderBy(p => p.DueDate).Select(p => ToPaymentDto(p, now)).ToList();
+        var todayStart = BusinessTime.TodayStartUtc();
+        var payments = c.Payments.OrderBy(p => p.DueDate).Select(p => ToPaymentDto(p, todayStart)).ToList();
         var paid = payments.Where(p => p.Status == PaymentStatus.Paid).Sum(p => p.Amount);
         var overdue = payments.Where(p => p.IsOverdue).Sum(p => p.Amount);
         return new ContractDetail(

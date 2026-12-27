@@ -1,64 +1,66 @@
-# NovaCRM – Backend (.NET 10, Clean Architecture)
+# NovaCRM — Backend (.NET 10, Clean Architecture)
 
-```
-NovaCRM.Domain          Entities, Enums, quy tắc nghiệp vụ (không phụ thuộc gì)
-NovaCRM.Application     DTO, Service (use-case), interface IApplicationDbContext / ICurrentUser
-NovaCRM.Infrastructure  EF Core SQL Server, Identity, JWT, Seed dữ liệu
-NovaCRM.API             Controllers, Program.cs, middleware xử lý lỗi
-NovaCRM.Tests           xUnit test cho domain
+```text
+NovaCRM.Domain          Entities, Enums, State Machines (Quote/Contract/Opportunity/Activity)
+NovaCRM.Application     DTOs, Services (Use Cases), BusinessTime (UTC+7), Interfaces
+NovaCRM.Infrastructure  EF Core SQL Server, Identity, JWT, Audit Diff, SMTP, LocalFileStorage, Worker, Seeder
+NovaCRM.API             Controllers, SignalR Hub (/hubs/crm), GlobalExceptionHandler, RateLimit, Scalar /docs
+NovaCRM.Tests           xUnit Domain Unit Tests & API Integration Tests (71 tests)
 ```
 
-## Chạy lần đầu
+## Chạy nhanh (Development)
+
+**Yêu cầu**: .NET 10 SDK và SQL Server (`localhost\SQLEXPRESS` hoặc Visual Studio LocalDB).
 
 ```bash
 cd backend
 dotnet restore
 dotnet build
 
-# 1. Tạo migration (chỉ làm 1 lần, và mỗi khi đổi entity)
-dotnet ef migrations add InitialCreate -p NovaCRM.Infrastructure -s NovaCRM.API -o Persistence/Migrations
-
-# 2. Chạy API: tự migrate + tạo admin + nạp dữ liệu demo (môi trường Development)
+# Chạy API: môi trường Development tự migrate DB + tạo tài khoản & dữ liệu mẫu (khi Seed:DemoData=true)
 dotnet run --project NovaCRM.API
 ```
 
-Cần SQL Server LocalDB (đi kèm Visual Studio) hoặc sửa `ConnectionStrings:DefaultConnection`.
-Chưa có `dotnet-ef`: `dotnet tool install --global dotnet-ef`.
+- API: `http://localhost:5273`
+- Health check (kiểm tra SQL Server thực tế): `http://localhost:5273/health`
+- API Docs (OpenAPI + Scalar): `http://localhost:5273/docs`
 
-Tài khoản dev: `admin@novacrm.local / Admin@12345`;
-demo: `manager@`, `sales1@`, `sales2@`, `sales3@novacrm.local / Demo@12345`.
+> `NovaCRM.API/appsettings.Development.json` mặc định dùng `Server=localhost\SQLEXPRESS`. Nếu dùng LocalDB, đổi `ConnectionStrings:DefaultConnection` sang `Server=(localdb)\mssqllocaldb;Database=NovaCRM;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=true`.
 
-Thử API bằng file `NovaCRM.API/NovaCRM.API.http`. Đặc tả OpenAPI: `/openapi/v1.json` (Development).
+Tài khoản mẫu (khi `Seed:DemoData=true`):
+- **Admin**: `admin@novacrm.local` / `Admin@12345`
+- **Manager**: `manager@novacrm.local` / `Demo@12345`
+- **Sales**: `sales1@`, `sales2@`, `sales3@novacrm.local` / `Demo@12345`
 
-## Production
-- `Jwt:Secret` (>= 32 ký tự) đặt bằng biến môi trường `Jwt__Secret`, không commit.
-- Tắt `Seed:DemoData`, bỏ `Seed:AdminPassword` sau khi tạo admin.
-- Cấu hình `Cors:AllowedOrigins` đúng domain frontend.
+## Tạo Migration mới (khi thay đổi Entity)
 
-## Phân quyền
+```bash
+cd backend
+dotnet ef migrations add <MigrationName> -p NovaCRM.Infrastructure -s NovaCRM.API -o Persistence/Migrations
+```
+
+## Cấu hình SMTP & Production
+
+- `Jwt:Secret` (≥ 32 ký tự) cấu hình qua biến môi trường `Jwt__Secret` hoặc `dotnet user-secrets` (không commit).
+- Đặt `Seed__DemoData=false`, đặt mật khẩu Admin ban đầu qua `Seed__AdminPassword`, cấu hình `App__PublicBaseUrl` và `Cors__AllowedOrigins__0` đúng domain triển khai.
+- Gửi email thật (báo giá, quên mật khẩu, nhắc việc sáng): cấu hình `Smtp:Host`, `Smtp:Port`, `Smtp:EnableSsl`, `Smtp:Username`, `Smtp:Password`, `Smtp:FromEmail`, `Smtp:FromName`. Khi chạy Development mà chưa đặt `Smtp:Host`, email được ghi log ra console; ở Production nếu chưa cấu hình SMTP, thao tác gửi email báo giá sẽ báo lỗi rõ ràng thay vì im lặng chuyển trạng thái.
+
+## Phân quyền & Điểm nhấn kỹ thuật
+
 | Vai trò | Phạm vi dữ liệu |
 |---|---|
-| Admin | Toàn bộ + tạo tài khoản |
-| Manager | Toàn bộ, đặt KPI, quản lý sản phẩm/nhân viên, xoá khách hàng |
-| Sales | Chỉ khách hàng / cơ hội / lịch / báo giá / hợp đồng của chính mình |
+| **Admin** | Toàn bộ hệ thống + tạo tài khoản, đổi vai trò, đặt lại mật khẩu hộ, xoá vĩnh viễn trong Thùng rác |
+| **Manager** | Toàn công ty, phê duyệt báo giá, đặt KPI, quản lý sản phẩm/nhân viên (chặn sửa Admin), chuyển giao KH, xem Audit Log, khôi phục Thùng rác |
+| **Sales** | Chỉ xem và thao tác khách hàng, cơ hội, báo giá, hợp đồng, lịch chăm sóc, ghi chú & tệp do mình phụ trách |
 
-## Endpoint chính
-| Nhóm | Endpoint |
-|---|---|
-| Auth | `POST /api/auth/login, refresh, logout, register(Admin), change-password`, `GET /api/auth/me` |
-| Khách hàng | `/api/customers` (CRUD, tìm kiếm, lọc, phân trang) + `/{id}/contacts` |
-| Cơ hội | `/api/opportunities`, `GET /pipeline` (Kanban), `PATCH /{id}/stage` |
-| Báo giá | `/api/quotes` (tự tính chiết khấu + VAT), `PATCH /{id}/status` |
-| Hợp đồng | `/api/contracts`, `POST /from-quote/{quoteId}`, `PATCH /{id}/status` |
-| Lịch chăm sóc | `/api/activities`, `GET /calendar`, `POST /{id}/complete`, `/cancel` |
-| KPI | `GET /api/kpi/monthly`, `GET /api/kpi/employees/{id}`, `PUT /api/kpi/targets` |
-| Dashboard | `GET /api/dashboard` |
-| Khác | `/api/employees`, `/api/products`, `GET /health` |
+- **Múi giờ nghiệp vụ (`BusinessTime`)**: mọi phép tính doanh thu tháng/năm, hạn thanh toán, hạn hợp đồng và báo giá chuẩn hoá theo giờ Việt Nam (`UTC+7`).
+- **Bảo mật phiên**: JWT lưu trên RAM client, Refresh Token lưu trong HttpOnly Cookie có xoay vòng & Reuse Detection (chỉ thu hồi toàn phiên khi token đã thu hồi bị tái sử dụng); kiểm tra `SecurityStamp` + `IsActive` mỗi request và phát SignalR `SessionRevoked` khi khoá/đổi quyền.
+- **State Machines & Toàn vẹn dữ liệu**: Báo giá khoá sửa khi `PendingApproval`, hỗ trợ `Clone`, duyệt/từ chối kiểm tra `RowVersion`; Hợp đồng dùng Filtered Unique Index trên `QuoteId` và chặn sửa/thu tiền khi đã kết thúc; xoá mềm cascade + khôi phục an toàn + Purge kiểm tra khoá ngoại trả `409 Conflict`.
+- **Tác vụ nền (`CrmMaintenanceWorker`)**: tự hết hạn báo giá, đánh dấu đợt thanh toán quá hạn, dọn RefreshToken cũ (> 30 ngày) và gửi email nhắc việc buổi sáng có chống gửi trùng qua `AuditLog`.
 
-## Quy tắc nghiệp vụ đáng chú ý
-- Xoá mềm toàn bộ (`IsDeleted`), tự lọc bằng Global Query Filter.
-- Chốt cơ hội **Thắng** → khách hàng Lead/Prospect tự thành Customer; **Thất bại** bắt buộc nhập lý do.
-- Hợp đồng chuyển **Active** → cơ hội liên kết tự thành Thắng.
-- Báo giá chỉ sửa được khi Nháp; chỉ tạo hợp đồng từ báo giá đã Accepted.
-- Refresh token xoay vòng, lưu dạng hash; dùng lại token đã thu hồi sẽ đăng xuất mọi phiên.
-- Khoá tài khoản 15 phút sau 5 lần sai mật khẩu; rate limit 10 req/phút cho login/refresh.
+## Kiểm thử
+
+```bash
+cd backend
+dotnet test NovaCRM.slnx -c Release --verbosity normal
+```

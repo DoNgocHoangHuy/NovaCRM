@@ -9,25 +9,43 @@ import { ErrorBox, Field, Modal, SuccessBox } from '../../components/ui'
 import { useToast } from '../../components/useToast'
 import { customerStatuses, customerTypeLabel, customerTypes, sources } from '../../labels'
 
+/** Phân tích CSV chuẩn RFC 4180 (hỗ trợ ô có dấu ngoặc kép và xuống dòng nhiều hàng). */
 function parseCsvLines(text: string): string[][] {
-  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim().length > 0)
-  return lines.map((line) => {
-    const out: string[] = []
-    let cur = ''
-    let inQ = false
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i]
-      if (inQ) {
-        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++ }
-        else if (ch === '"') inQ = false
-        else cur += ch
-      } else if (ch === '"') inQ = true
-      else if (ch === ',') { out.push(cur.trim()); cur = '' }
-      else cur += ch
+  const input = text.replace(/^\uFEFF/, '')
+  const rows: string[][] = []
+  let row: string[] = []
+  let cur = ''
+  let inQ = false
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]
+    if (inQ) {
+      if (ch === '"' && input[i + 1] === '"') {
+        cur += '"'
+        i++
+      } else if (ch === '"') {
+        inQ = false
+      } else {
+        cur += ch
+      }
+    } else if (ch === '"') {
+      inQ = true
+    } else if (ch === ',') {
+      row.push(cur.trim())
+      cur = ''
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && input[i + 1] === '\n') i++
+      row.push(cur.trim())
+      if (row.some((cell) => cell.length > 0)) rows.push(row)
+      row = []
+      cur = ''
+    } else {
+      cur += ch
     }
-    out.push(cur.trim())
-    return out
-  })
+  }
+  row.push(cur.trim())
+  if (row.some((cell) => cell.length > 0)) rows.push(row)
+  return rows
 }
 
 function downloadSampleCsv() {
@@ -39,8 +57,10 @@ function downloadSampleCsv() {
   const a = document.createElement('a')
   a.href = url
   a.download = 'mau-import-khach-hang.csv'
+  document.body.appendChild(a)
   a.click()
-  URL.revokeObjectURL(url)
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export function CustomerImportModal({
@@ -126,6 +146,7 @@ export function CustomerImportModal({
       setImportResult(res)
       if (res.imported > 0) {
         toast.success(`Đã nhập ${res.imported} khách hàng mới.`)
+        setImportRows([])
         onImported()
       }
     } catch (err) {

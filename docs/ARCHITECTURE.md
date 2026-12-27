@@ -1,6 +1,6 @@
 # Tài liệu Kiến trúc & Thiết kế Hệ thống — NovaCRM
 
-Tài liệu này phục vụ cho báo cáo và bảo vệ **Đồ án Tốt nghiệp**, mô tả chi tiết kiến trúc phần mềm, sơ đồ thực thể — liên kết (ERD), ma trận phân quyền RBAC, thiết kế bảo mật & toàn vẹn dữ liệu, danh mục API đầy đủ và kịch bản demo.
+Tài liệu này phục vụ cho báo cáo và bảo vệ **Đồ án Tốt nghiệp**, mô tả chi tiết kiến trúc phần mềm, sơ đồ thực thể — liên kết (ERD), ma trận phân quyền RBAC, thiết kế bảo mật & toàn vẹn dữ liệu, danh mục API đầy đủ và kịch bản demo. Toàn bộ tên lớp, thuộc tính và luồng nghiệp vụ được đối chiếu 100% với mã nguồn thực tế.
 
 ---
 
@@ -8,30 +8,30 @@ Tài liệu này phục vụ cho báo cáo và bảo vệ **Đồ án Tốt nghi
 
 ```mermaid
 flowchart LR
-    Web["Frontend SPA\nReact 19 + TS + Vite\n(Nginx Unprivileged + CSP)"] -->|REST JSON + HttpOnly Cookie| API["NovaCRM.API\nControllers, RateLimit, CorrelationId"]
+    Web["Frontend SPA\nReact 19 + TS + Vite 8\n(Nginx Unprivileged + CSP)"] -->|REST JSON + HttpOnly Cookie| API["NovaCRM.API\nControllers, RateLimit, CorrelationId"]
     Web <-->|WebSocket / SSE| Hub["SignalR Hub\n/hubs/crm"]
-    API --> App["NovaCRM.Application\nServices, DTOs, Interfaces"]
+    API --> App["NovaCRM.Application\nServices, DTOs, BusinessTime, Interfaces"]
     App --> Domain["NovaCRM.Domain\nEntities, Enums, State Machines"]
     Infra["NovaCRM.Infrastructure\nEF Core, Identity, JWT, Audit Diff"] --> App
     Infra --> Domain
     API -.->|DI Registration| Infra
     Worker["CrmMaintenanceWorker\nBackgroundService"] --> Infra
-    Worker -->|MailKit / SMTP| SMTP["SMTP Server"]
+    Worker -->|System.Net.Mail SMTP| SMTP["SMTP Server"]
     Infra --> DB[("SQL Server\nNovaCRM Database")]
-    Infra --> Files[("Local File Storage\nAttachments & Avatars")]
+    Infra --> Files[("LocalFileStorage\nAttachments & Avatars")]
 ```
 
 **Nguyên tắc phụ thuộc (Dependency Inversion)**:
-- `NovaCRM.Domain`: không phụ thuộc thư viện hạ tầng, chứa toàn bộ quy tắc nghiệp vụ cốt lõi và **State Machine** (`Quote.TransitionTo/Approve/RejectApproval`, `Contract.TransitionTo`, `Opportunity.ChangeStage`, `Activity.Complete`, `BaseEntity.RowVersion`).
-- `NovaCRM.Application`: phụ thuộc duy nhất `Domain`, định nghĩa các Use Cases (Services), DTOs và cổng trừu tượng (`IApplicationDbContext`, `ICurrentUser`, `IIdentityUserService`, `IAuthService`, `IFileStorageService`, `IEmailSender`, `IRealtimeNotifier`).
-- `NovaCRM.Infrastructure`: cài đặt EF Core SQL Server, Global Soft-Delete Filter, **Optimistic Concurrency** (`RowVersion`), tự động ghi `AuditLog` kèm **JSON Diff (`OldValues` / `NewValues` / `ChangedFields`)**, ASP.NET Core Identity, JWT + `SecurityStamp`, `LocalFileStorageService`, `SmtpEmailSender`, và `CrmMaintenanceWorker`.
-- `NovaCRM.API`: xử lý HTTP, xác thực JWT + kiểm tra `SecurityStamp`, phân quyền `[Authorize]`, `ForwardedHeaders` tin cậy proxy cấu hình sẵn, Rate Limiting theo IP, SignalR `/hubs/crm`, Health Check kết nối SQL Server `/health`, Serilog + Correlation ID và chuẩn hoá lỗi RFC 9457 `ProblemDetails`.
+- `NovaCRM.Domain`: không phụ thuộc thư viện hạ tầng, chứa toàn bộ quy tắc nghiệp vụ cốt lõi và **State Machine** (`Quote.TransitionTo/Approve/RejectApproval`, `Contract.TransitionTo`, `ContractPayment.MarkPaid`, `Opportunity.ChangeStage`, `Activity.Complete`, `BaseEntity.RowVersion`).
+- `NovaCRM.Application`: phụ thuộc duy nhất `Domain`, định nghĩa các Use Cases (Services), `BusinessTime` (múi giờ nghiệp vụ Việt Nam UTC+7), DTOs và cổng trừu tượng (`IApplicationDbContext`, `ICurrentUser`, `IIdentityUserService`, `IAuthService`, `IFileStorage`, `IEmailSender`, `IRealtimeNotifier`).
+- `NovaCRM.Infrastructure`: cài đặt EF Core SQL Server, Global Soft-Delete Filter, **Optimistic Concurrency** (`RowVersion`), tự động ghi `AuditLog` kèm **JSON Diff (`OldValues` / `NewValues` / `ChangedFields`)**, ASP.NET Core Identity, JWT + `SecurityStamp`, `LocalFileStorage`, `SmtpEmailSender` (`System.Net.Mail`), `DatabaseSeeder` và `CrmMaintenanceWorker`.
+- `NovaCRM.API`: xử lý HTTP, xác thực JWT + kiểm tra `SecurityStamp`, phân quyền `[Authorize]`, `ForwardedHeaders` tin cậy proxy cấu hình sẵn, Rate Limiting theo IP kèm `Retry-After`, SignalR `/hubs/crm`, Health Check kết nối SQL Server `/health`, Serilog + Correlation ID và chuẩn hoá lỗi RFC 9457 `ProblemDetails` (`GlobalExceptionHandler`).
 
 ---
 
 ## 2. Sơ đồ Thực thể — Liên kết (ERD)
 
-> Mọi thực thể nghiệp vụ (`Employee`, `Customer`, `Contact`, `Opportunity`, `Product`, `Quote`, `QuoteItem`, `Contract`, `ContractPayment`, `Activity`, `SalesTarget`, `Attachment`, `EntityNote`) đều kế thừa `BaseEntity` gồm: `Id`, `CreatedAt`, `UpdatedAt`, `CreatedBy`, `IsDeleted`, `DeletedAt`, và **`RowVersion`** (`rowversion` / `[Timestamp]`).
+> Mọi thực thể nghiệp vụ (`Employee`, `Customer`, `Contact`, `Opportunity`, `Product`, `Quote`, `QuoteItem`, `Contract`, `ContractPayment`, `Activity`, `SalesTarget`, `Attachment`, `EntityNote`) đều kế thừa `BaseEntity` gồm: `Id`, `CreatedAt`, `UpdatedAt`, `IsDeleted`, và **`RowVersion`** (`rowversion` / `[Timestamp]`).
 
 ```mermaid
 erDiagram
@@ -41,8 +41,8 @@ erDiagram
     Employee ||--o{ Opportunity : "owns"
     Employee ||--o{ Activity : "assigned"
     Employee ||--o{ SalesTarget : "has KPI"
-    Employee ||--o{ EntityNote : "authors"
-    Employee ||--o{ Quote : "approves (ApprovedByEmployeeId)"
+    Employee ||--o{ EntityNote : "authors (AuthorEmployeeId)"
+    ApplicationUser ||--o{ Quote : "approves (ApprovedById)"
 
     Customer ||--o{ Contact : "has"
     Customer ||--o{ Opportunity : "has"
@@ -72,8 +72,8 @@ erDiagram
         datetime DueDate
         datetime PaidDate
         int Status
+        string InvoiceNumber
         string PaymentMethod
-        string ReferenceNo
         string Notes
     }
 
@@ -82,9 +82,11 @@ erDiagram
         string EntityType
         guid EntityId
         string FileName
-        string StoredPath
+        string StoredFileName
         string ContentType
-        long FileSize
+        long SizeBytes
+        string Category
+        string UploadedById
         string UploadedByName
     }
 
@@ -94,6 +96,7 @@ erDiagram
         guid EntityId
         string Content
         bool IsPinned
+        string AuthorUserId
         guid AuthorEmployeeId FK
         string AuthorName
         string MentionedEmployeeIds
@@ -124,8 +127,8 @@ erDiagram
 | Dashboard, Báo cáo & Xuất CSV | Toàn công ty | Toàn công ty | Dữ liệu của mình |
 | Khách hàng & Người liên hệ (Xem/Tạo/Sửa/Import) | Toàn bộ | Toàn bộ | Của mình |
 | Xoá mềm Khách hàng (Cascade) & Chuyển giao hàng loạt | Có | Có | Không |
-| Cơ hội, Báo giá, Hợp đồng, Đợt thanh toán, Lịch chăm sóc | Toàn bộ | Toàn bộ | Của mình |
-| Duyệt / Từ chối Báo giá chiết khấu > 15% | Có | Có | Không (chỉ gửi duyệt) |
+| Cơ hội, Báo giá (gồm Clone), Hợp đồng, Đợt thanh toán, Lịch chăm sóc | Toàn bộ | Toàn bộ | Của mình |
+| Duyệt / Từ chối Báo giá chiết khấu > 15% hoặc tổng ≥ 500 triệu | Có | Có | Không (chỉ gửi duyệt) |
 | Đính kèm tài liệu & Ghi chú nội bộ (`@mention`) | Toàn bộ | Toàn bộ | Bản ghi của mình |
 | Danh mục Sản phẩm (Xem) | Có | Có | Có |
 | Danh mục Sản phẩm (Tạo/Sửa/Xoá/Bulk Delete) | Có | Có | Không |
@@ -141,40 +144,42 @@ erDiagram
 
 ## 4. Thiết kế Bảo mật & Toàn vẹn Dữ liệu
 
-1. **JWT + Refresh Token Cookie (`HttpOnly`) + Thu hồi tức thì (`SecurityStamp`)**:
+1. **JWT + Refresh Token Cookie (`HttpOnly`) + Thu hồi tức thì (`SecurityStamp` & SignalR)**:
    - `AccessToken` ngắn hạn (60 phút), ký HMAC-SHA256 và **chỉ giữ trong RAM của trình duyệt** (không lưu `localStorage`, giảm bề mặt tấn công XSS).
-   - `RefreshToken` sinh ngẫu nhiên 64 byte, băm **SHA-256** lưu trong DB, truyền qua **Cookie `HttpOnly + Secure + SameSite=Strict`** (path `/api/auth`), xoay vòng 1 lần duy nhất mỗi lượt refresh.
-   - **Reuse Detection**: Refresh Token đã thu hồi bị dùng lại sẽ lập tức thu hồi toàn bộ phiên đăng nhập của người dùng đó.
-   - **Instant Revocation**: Mỗi JWT mang claim `sstamp` (`ApplicationUser.SecurityStamp`). `JwtBearerEvents.OnTokenValidated` kiểm tra `IsActive` và `SecurityStamp` trực tiếp với DB — ngay khi Admin/Manager khoá tài khoản, đổi vai trò hoặc người dùng đổi/đặt lại mật khẩu, mọi Access Token cũ lập tức trả `401 Unauthorized`.
+   - `RefreshToken` sinh ngẫu nhiên 64 byte, băm **SHA-256** lưu trong DB, truyền qua **Cookie `HttpOnly + SameSite=Strict`** (path `/api/auth`; thuộc tính `Secure` tự bật trên HTTPS hoặc khi đặt `Auth:RequireHttpsCookie=true`, đảm bảo chạy ổn định cả khi demo HTTP LAN).
+   - **Reuse Detection chính xác**: chỉ thu hồi toàn bộ phiên đăng nhập khi phát hiện token **đã bị thu hồi (`RevokedAt != null`)** bị tái sử dụng; token hết hạn tự nhiên (`ExpiresAt <= UtcNow`) chỉ yêu cầu đăng nhập lại trên thiết bị đó mà không đá các thiết bị khác.
+   - **Instant Revocation**: mỗi JWT mang claim `sstamp` (`ApplicationUser.SecurityStamp`). `JwtBearerEvents.OnTokenValidated` kiểm tra `IsActive` và `SecurityStamp` trực tiếp với DB; đồng thời khi khoá tài khoản hoặc đổi vai trò, backend phát sự kiện SignalR `SessionRevoked` tới nhóm `user:{userId}` để client ngắt kết nối ngay. Khi người dùng tự đổi mật khẩu, mọi phiên cũ bị thu hồi còn phiên hiện tại nhận cặp token mới liền mạch.
 
 2. **Chống Brute-Force, Origin Poisoning & Rate Limiting theo IP thật**:
-   - Identity Lockout khoá tài khoản 15 phút sau 5 lần đăng nhập sai liên tiếp.
-   - `ForwardedHeadersMiddleware` **chỉ tin tưởng** `Proxy:KnownProxies` / `Proxy:KnownNetworks` đã khai báo; Rate Limiter phân vùng nghiêm ngặt theo `HttpContext.Connection.RemoteIpAddress` (`auth`: 10 req/phút, `api`: 200 req/phút). Kẻ tấn công giả mạo header `X-Forwarded-For` không thể vượt giới hạn.
-   - Luồng **Quên mật khẩu (`/api/auth/forgot-password`)**: luôn sử dụng URL gốc cố định từ cấu hình `App:PublicBaseUrl` (không đọc header `Origin`/`Referer` để tránh Host/Origin Poisoning), và **không bao giờ trả token reset trong HTTP response**.
+   - Identity Lockout khoá tài khoản 15 phút sau 5 lần đăng nhập sai liên tiếp; kiểm tra `!user.IsActive` trước khi xác thực mật khẩu để tránh lộ trạng thái tài khoản.
+   - `ForwardedHeadersMiddleware` **chỉ tin tưởng** `Proxy:KnownProxies` / `Proxy:KnownNetworks` đã khai báo; Rate Limiter phân vùng nghiêm ngặt theo `HttpContext.Connection.RemoteIpAddress` (`auth`: 10 req/phút, `api`: 200 req/phút, trả kèm header `Retry-After: 60`).
+   - Luồng **Quên mật khẩu (`/api/auth/forgot-password`)**: luôn sử dụng URL gốc cố định từ `App:PublicBaseUrl`, không trả token reset trong HTTP response, và chặn tài khoản đã bị vô hiệu hoá ở bước đặt lại.
 
-3. **Domain State Machines & Quy trình Phê duyệt Báo giá**:
+3. **Domain State Machines, Chống TOCTOU & Quy trình Phê duyệt Báo giá**:
    - `Quote.TransitionTo(...)` cưỡng chế ma trận chuyển trạng thái ở tầng Domain:
-     - `Draft` → `PendingApproval` hoặc `Sent` (bị chặn chuyển thẳng sang `Accepted`; nếu `DiscountPercent > 15%` và chưa được duyệt thì bắt buộc qua `PendingApproval`).
-     - `PendingApproval` → chỉ Manager/Admin gọi `Approve` (đưa về `Draft` đã đánh dấu duyệt hoặc cho phép gửi) / `RejectApproval` (chuyển `Rejected`).
-     - `Sent` → `Accepted` / `Rejected` / `Expired`.
-     - Các trạng thái kết thúc (`Accepted`, `Rejected`, `Expired`) không thể chuyển tiếp.
-   - `Contract.TransitionTo(...)` chỉ cho phép `Draft → Active/Terminated`, `Active → Completed/Terminated/Expired`; khi cập nhật hợp đồng đang `Active`, `SignedDate` được bảo toàn không bị ghi đè.
+     - `Draft` → `PendingApproval` | `Sent` | `Expired` (chặn chuyển thẳng sang `Accepted`; nếu chiết khấu > 15% hoặc tổng ≥ 500 triệu và chưa duyệt thì bắt buộc qua `PendingApproval`; chặn gửi báo giá đã quá ngày `ValidUntil`).
+     - `PendingApproval` → chỉ Manager/Admin gọi `Approve` (đưa về `Draft` kèm `ApprovalStatus = Approved` để gửi khách) hoặc `RejectApproval` (đưa về `Draft` kèm `ApprovalStatus = Rejected` & lý do từ chối để Sales chỉnh sửa rồi gửi duyệt lại).
+     - `Sent` → `Accepted` | `Rejected` | `Expired`. Các trạng thái kết thúc không thể chuyển tiếp; Sales có thể dùng **Nhân bản (`POST /api/quotes/{id}/clone`)** để tạo bản nháp mới.
+   - **Chống TOCTOU**: `QuoteService.UpdateAsync` chỉ cho phép sửa báo giá ở trạng thái `Draft` (khoá hoàn toàn khi đang `PendingApproval`), kiểm tra sản phẩm phải còn `IsActive`, và `ApproveAsync`/`RejectApprovalAsync` hỗ trợ xác thực `RowVersion`.
+   - `Contract.TransitionTo(...)` chỉ cho phép `Draft → PendingSignature | Active | Terminated`, `PendingSignature → Draft | Active | Terminated`, `Active → Completed | Terminated`; khi cập nhật hợp đồng đang `Active`, `SignedDate` và `CustomerId` được bảo toàn; chặn thêm/sửa/thu tiền trên hợp đồng đã `Completed` hoặc `Terminated`.
    - Tổng giá trị các đợt thanh toán (`ContractPayment` chưa huỷ) bị kiểm soát không vượt quá `Contract.Value`.
 
-4. **Optimistic Concurrency bắt buộc & Ràng buộc Duy nhất ở tầng CSDL**:
-   - Mọi thao tác `PUT` bắt buộc gửi `RowVersion` hợp lệ (`SetOriginalRowVersion(..., required: true)`). Thiếu hoặc sai phiên bản trả `400`/`409 Conflict`, loại bỏ hoàn toàn lỗi ghi đè đồng thời (Lost Update).
-   - **Filtered Unique Indexes** (`WHERE IsDeleted = 0`) cho `Customer.Email`, `Customer.TaxCode` và `Contract.QuoteId` (chống race condition khi 2 request cùng tạo hợp đồng từ 1 báo giá hoặc cùng tạo khách hàng trùng Email/MST); `GlobalExceptionHandler` ánh xạ lỗi unique DB (SQL Server `2601`/`2627`, SQLite `UNIQUE`) sang `409 Conflict`.
+4. **Optimistic Concurrency, Ràng buộc Duy nhất & Chống rò rỉ RBAC**:
+   - Các thao tác `PUT` trên `Customer`, `Opportunity`, `Quote`, `Contract`, `Activity`, `Product`, `Employee` bắt buộc gửi `RowVersion` hợp lệ (`SetOriginalRowVersion(..., required: true)`), trả `409 Conflict` khi xung đột. (`Approve`/`RejectApproval` báo giá và cập nhật `ContractPayment` hỗ trợ `RowVersion` tuỳ chọn; `Contact` và upsert `SalesTarget` không yêu cầu `RowVersion`.)
+   - **Filtered Unique Indexes** (`WHERE IsDeleted = 0`) cho `Customer.Email`, `Customer.TaxCode` và `Contract.QuoteId`; `GlobalExceptionHandler` ánh xạ lỗi unique (`2601`/`2627`) và lỗi ràng buộc khoá ngoại (`547` / SQLite FK) sang `409 Conflict`, lỗi vượt kích thước upload sang `413 Payload Too Large`.
+   - **RBAC chi tiết**: tải tệp đính kèm luôn kiểm tra quyền truy cập thực thể cha (riêng ảnh đại diện dùng endpoint `[AllowAnonymous] GET /api/attachments/avatars/{id}` chỉ phục vụ ảnh `Category == "Avatar"` kèm `X-Content-Type-Options: nosniff`); kiểm tra magic bytes tệp upload; lọc `@mention` và sự kiện SignalR theo đúng phạm vi quyền (Admin/Manager + người phụ trách).
 
-5. **Xoá mềm Cascade, Thùng rác an toàn & Truy vết Diff JSON**:
-   - Khi xoá mềm `Customer`, hệ thống tự động xoá mềm cascade toàn bộ `Contact`, `Opportunity`, `Quote`, `Contract`, `Activity`, `EntityNote`, `Attachment` con trong cùng transaction.
-   - Khi khôi phục bản ghi từ **Thùng rác** (`RecycleBinService`), hệ thống kiểm tra bản ghi cha (VD: `Customer` của `Opportunity`/`Quote`/`Contract`) đã tồn tại và chưa bị xoá mềm, đồng thời kiểm tra không trùng lặp Email/MST/QuoteId trước khi khôi phục.
-   - `ApplicationDbContext` tự động serialize `OldValues`, `NewValues` và danh sách `ChangedFields` vào `AuditLogs` (lọc bỏ các trường nhạy cảm và metadata hệ thống).
+5. **Xoá mềm Cascade, Thùng rác an toàn, Múi giờ Việt Nam & Truy vết Diff JSON**:
+   - Mọi thống kê tháng/năm, hạn thanh toán, hạn hợp đồng và hiển thị ngày dùng `BusinessTime` (**UTC+7 `Asia/Ho_Chi_Minh`**), tránh lệch ngày giữa trình duyệt và server.
+   - Khi xoá mềm `Customer`, hệ thống xoá mềm cascade toàn bộ `Contact`, `Opportunity`, `Quote`, `QuoteItem`, `Contract`, `ContractPayment`, `Activity`, `EntityNote`, `Attachment` con trong cùng transaction.
+   - Khi khôi phục từ **Thùng rác** (`RecycleBinService`), hệ thống kiểm tra toàn vẹn bản ghi cha, kiểm tra trùng lặp Email/MST/QuoteId và khôi phục kèm các bản ghi con gắn chặt (`Contacts`/`EntityNotes` của Customer, `QuoteItems` của Quote, `ContractPayments`/`EntityNotes` của Contract). Khi **Xoá vĩnh viễn (Purge)**, hệ thống kiểm tra ràng buộc khoá ngoại trước (trả `409 Conflict` rõ ràng) và chỉ xoá tệp vật lý sau khi `SaveChangesAsync` thành công.
+   - `ApplicationDbContext` tự động serialize `OldValues`, `NewValues` và `ChangedFields` vào `AuditLogs` (bổ sung ghi log cho sửa dòng báo giá, đổi vai trò nhân viên và đổi mật khẩu).
 
 6. **Tác vụ nền tự động (`CrmMaintenanceWorker`) & Hạ tầng Production**:
-   - Định kỳ tự chuyển Báo giá (`ValidUntil < Today`) và Hợp đồng (`EndDate < Today`) hết hạn sang `Expired`, đánh dấu đợt thanh toán quá hạn (`DueDate < Today`) sang `Overdue` — tính hết trọn ngày cuối cùng (không hết hạn sớm 1 ngày).
-   - Gửi email nhắc việc buổi sáng theo từng nhân viên độc lập (`HashSet<Guid>` theo ngày + `try/catch` riêng từng người, lỗi SMTP của 1 người không làm gián đoạn những người còn lại).
-   - Nginx unprivileged (cổng `8080`) gắn đầy đủ Security Headers (`Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`), có CSP riêng cho `/docs` cho phép Scalar tải từ `https://cdn.jsdelivr.net`.
-   - Chống **CSV Formula Injection** (`=`, `+`, `-`, `@` được escape khi xuất CSV).
+   - Định kỳ chuyển Báo giá quá hạn (`ValidUntil < TodayStartUtc`) sang `Expired`, đánh dấu đợt thanh toán quá hạn (`DueDate < TodayStartUtc` thuộc hợp đồng hiệu lực chưa bị xoá) sang `Overdue`, và dọn dẹp `RefreshTokens` hết hạn/thu hồi quá 30 ngày.
+   - Gửi email nhắc việc buổi sáng theo cấu hình `BackgroundJobs:ReminderHourVietnam` (mặc định 07:00 giờ Việt Nam) chỉ cho nhân viên còn `IsActive`, khử trùng theo ngày được lưu bền vững trong `AuditLogs` (chống gửi lặp khi restart server).
+   - Nginx unprivileged (cổng `8080`) gắn đầy đủ Security Headers (`CSP` chặt với `script-src 'self'` cho SPA, CSP riêng cho `/docs`), bật `proxy_buffering off` và `Upgrade`/`Connection` map đúng chuẩn cho SignalR `/hubs/`.
+   - Chống **CSV Formula Injection** (`=`, `+`, `-`, `@`, `\t`, `\r` được escape khi xuất CSV).
 
 ---
 
@@ -185,10 +190,10 @@ erDiagram
 | **Auth** | `POST /api/auth/login`, `refresh`, `logout`, `forgot-password`, `reset-password-token`, `register` (Admin), `change-password`, `reset-password` (Admin), `GET /api/auth/me` |
 | **Customers** | `GET/POST/PUT/DELETE /api/customers`, `GET /{id}/overview` (360°), `POST /transfer`, `POST /import`, `POST /bulk-delete`, `POST /bulk-status`, `POST/PUT/DELETE /{id}/contacts` |
 | **Opportunities** | `GET/POST/PUT/DELETE /api/opportunities`, `GET /pipeline`, `PATCH /{id}/stage` |
-| **Quotes** | `GET/POST/PUT/DELETE /api/quotes`, `PATCH /{id}/status`, `POST /{id}/submit-approval`, `POST /{id}/approve`, `POST /{id}/reject-approval`, `POST /{id}/send-email` |
+| **Quotes** | `GET/POST/PUT/DELETE /api/quotes`, `POST /{id}/clone`, `PATCH /{id}/status`, `POST /{id}/submit-approval`, `POST /{id}/approve`, `POST /{id}/reject-approval`, `POST /{id}/send-email` |
 | **Contracts & Payments** | `GET/POST/PUT/DELETE /api/contracts`, `POST /from-quote/{quoteId}`, `PATCH /{id}/status`, `GET/POST /{id}/payments`, `PUT/DELETE /{id}/payments/{paymentId}`, `PATCH /{id}/payments/{paymentId}/pay` |
 | **Activities** | `GET/POST/PUT/DELETE /api/activities`, `GET /calendar`, `POST /{id}/complete`, `/cancel`, `POST /bulk-complete`, `/bulk-delete` |
-| **Notes & Attachments** | `GET/POST /api/notes`, `PATCH /api/notes/{id}/pin`, `DELETE /api/notes/{id}`, `GET/POST /api/attachments`, `POST /api/attachments/avatar`, `GET /api/attachments/{id}/download`, `DELETE /api/attachments/{id}` |
+| **Notes & Attachments** | `GET/POST /api/notes`, `PATCH /api/notes/{id}/pin`, `DELETE /api/notes/{id}`, `GET/POST /api/attachments`, `POST /api/attachments/avatar`, `GET /api/attachments/avatars/{id}` (public inline image), `GET /api/attachments/{id}/download`, `DELETE /api/attachments/{id}` |
 | **Products** | `GET/POST/PUT/DELETE /api/products`, `POST /bulk-delete` |
 | **Employees & KPI** | `GET/PUT /api/employees`, `GET /api/kpi/monthly`, `GET /api/kpi/employees/{employeeId}`, `PUT /api/kpi/targets` |
 | **Reports** | `GET /api/reports/overview?year=`, `GET /api/reports/export/{entity}` |
@@ -200,16 +205,16 @@ erDiagram
 ## 6. Kịch bản Demo Bảo vệ Đồ án (Gợi ý 7 phút)
 
 1. **Đăng nhập, Tổng quan & Điều hướng nhanh (1 phút)**:
-   - Đăng nhập bằng `admin@novacrm.local / Admin@12345` (nhấn mạnh `RefreshToken` nằm trong HttpOnly Cookie, `AccessToken` không nằm trong `localStorage`).
-   - Giới thiệu Dashboard, mở **Chuông thông báo** hoặc nhấn **`Ctrl+K`** chọn 1 khách hàng → web **deep-link mở thẳng Hồ sơ 360°** của đúng khách hàng đó.
+   - Đăng nhập bằng `admin@novacrm.local / Admin@12345` (chỉ rõ nút đăng nhập nhanh chỉ tồn tại khi bật cờ `VITE_DEMO=true`, bản Production không đóng gói mật khẩu; `RefreshToken` nằm trong HttpOnly Cookie, `AccessToken` chỉ giữ trong RAM).
+   - Giới thiệu Dashboard (tách riêng Lịch sắp tới / Quá hạn), mở **Chuông thông báo** hoặc nhấn **`Ctrl+K`** chọn 1 khách hàng → web **deep-link mở thẳng Hồ sơ 360°**.
 2. **Hồ sơ 360°, Pipeline & Real-time (2 phút)**:
-   - Trong **Khách hàng 360°**: trình bày **Dòng thời gian hợp nhất**, thêm 1 **Ghi chú `@mention`** đồng nghiệp, upload 1 file PDF vào mục **Tài liệu đính kèm**.
-   - Chuyển sang **Cơ hội bán hàng (Kanban)**: tạo cơ hội dùng **Async Searchable Combobox** tìm khách hàng; kéo thả thẻ giữa các giai đoạn (nếu mở song song 2 tab trình duyệt, SignalR cập nhật tức thì).
-3. **Quy trình Phê duyệt Báo giá → Hợp đồng → Công nợ (2 phút)**:
-   - Đăng nhập tài khoản **Sales** (`sales1@novacrm.local`) tạo **Báo giá chiết khấu 20%** (> 15%) → bấm gửi bị yêu cầu **Gửi duyệt** (State Machine chặn qua mặt chuyển thẳng `Sent`/`Accepted`).
-   - Chuyển sang **Manager/Admin** bấm **Phê duyệt** → Sales gửi khách (hoặc bấm **Gửi Email**) → khách **Chấp nhận** → **In PDF** → chuyển 1 chạm thành **Hợp đồng**.
+   - Trong **Khách hàng 360°**: trình bày **Dòng thời gian hợp nhất**, thêm 1 **Ghi chú `@mention`** đồng nghiệp, upload 1 file PDF vào mục **Tài liệu đính kèm** và đổi ảnh đại diện ở góc trên phải.
+   - Chuyển sang **Cơ hội bán hàng (Kanban)**: tạo cơ hội dùng **Async Searchable Combobox** tìm khách hàng; kéo thả thẻ giữa các giai đoạn (mở song song 2 tab trình duyệt thấy SignalR đồng bộ tức thì).
+3. **Quy trình Phê duyệt Báo giá → Nhân bản → Hợp đồng → Công nợ (2 phút)**:
+   - Đăng nhập tài khoản **Sales** (`sales1@novacrm.local`) tạo **Báo giá chiết khấu 20%** (> 15%) → gửi duyệt (State Machine chặn qua mặt chuyển thẳng `Sent`/`Accepted` và khoá chỉnh sửa khi đang chờ duyệt).
+   - Chuyển sang **Manager/Admin** bấm **Phê duyệt** → Sales nhận thông báo kết quả trên chuông, bấm **Gửi Email** hoặc **In PDF**, hoặc dùng **Nhân bản** tạo phiên bản mới → khách **Chấp nhận** → chuyển 1 chạm thành **Hợp đồng**.
    - Trong **Hợp đồng**: kích hoạt **Hiệu lực**, tạo **Đợt thanh toán** (30% đặt cọc, 70% nghiệm thu) và đánh dấu đã thu đợt 1 → theo dõi số tiền đã thu / còn nợ.
 4. **Truy vết Diff JSON, Thùng rác & Phân quyền chặt (2 phút)**:
-   - Xoá mềm 1 bản ghi → mở **Thùng rác (Recycle Bin)** → bấm **Khôi phục** (chỉ ra kiểm tra toàn vẹn bản ghi cha & xoá cascade).
+   - Xoá mềm 1 khách hàng → mở **Thùng rác (Recycle Bin)** → bấm **Khôi phục** (người liên hệ và ghi chú đi kèm được khôi phục nguyên vẹn).
    - Mở **Nhật ký hệ thống (Audit Log)** → bấm xem chi tiết **Diff `OldValues` → `NewValues`** của thao tác vừa sửa.
-   - Mở `http://localhost:5273/docs` (hoặc `:8080/docs`) và `GET /health` chứng minh API chuẩn OpenAPI + Health Check kết nối SQL Server thực tế, đồng thời giới thiệu pipeline CI chạy Integration Test trên SQL Server 2022.
+   - Mở `http://localhost:5273/docs` (hoặc `:8080/docs`) và `GET /health` chứng minh API chuẩn OpenAPI + Health Check kết nối SQL Server thực tế, kèm 71 backend tests + 18 frontend tests xanh hoàn toàn.

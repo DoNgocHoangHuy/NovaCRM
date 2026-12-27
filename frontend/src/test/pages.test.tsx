@@ -7,9 +7,11 @@ import type { AuthState } from '../auth/useAuth'
 import { ConfirmProvider } from '../components/ConfirmDialog'
 import { ToastProvider } from '../components/Toast'
 import Contracts from '../pages/Contracts'
+import { AddPaymentModal } from '../pages/contracts/ContractPaymentModals'
 import Dashboard from '../pages/Dashboard'
 import Login, { ForgotPasswordPage } from '../pages/Login'
 import Quotes from '../pages/Quotes'
+import { QuoteDetailModal } from '../pages/quotes/QuoteDetailModal'
 import RecycleBin from '../pages/RecycleBin'
 
 function mockAuth(role: 'Admin' | 'Manager' | 'Sales' = 'Manager'): AuthState {
@@ -20,6 +22,7 @@ function mockAuth(role: 'Admin' | 'Manager' | 'Sales' = 'Manager'): AuthState {
     isManager: role === 'Admin' || role === 'Manager',
     login: vi.fn(),
     logout: vi.fn(),
+    applySession: vi.fn(),
     refreshProfile: vi.fn(),
   }
 }
@@ -190,5 +193,76 @@ describe('NovaCRM Page Integration Tests', () => {
     fireEvent.click(screen.getByRole('button', { name: /Quá hạn \(30\)/i }))
     expect(screen.getByText('Gọi lại khách quá hạn')).toBeInTheDocument()
     expect(screen.queryByText('Họp demo tuần tới')).not.toBeInTheDocument()
+  })
+
+  it('AddPaymentModal accepts round VND amounts such as 50,000,000 without step mismatch', () => {
+    const onSubmit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault())
+    renderWithProviders(
+      <AddPaymentModal
+        detail={{
+          id: 'con1', code: 'HD-01', title: 'HĐ CRM', customerId: 'c1', customerName: 'Công ty ABC',
+          status: 'Active', value: 100_000_000, startDate: '2026-01-01T00:00:00Z', endDate: '2026-12-31T00:00:00Z',
+          signedDate: '2026-01-01T00:00:00Z', paidAmount: 0, remainingAmount: 100_000_000,
+          opportunityId: null, quoteId: null, paymentTerms: null, notes: null, createdAt: '2026-01-01T00:00:00Z',
+          payments: [],
+        }}
+        form={{ title: 'Đợt 1', amount: '50000000', dueDate: '2026-12-31', invoiceNumber: '', notes: '' }}
+        saving={false}
+        onChange={vi.fn()}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    )
+    const amountInput = screen.getByDisplayValue('50000000') as HTMLInputElement
+    expect(amountInput.getAttribute('step')).toBe('any')
+    expect(amountInput.checkValidity()).toBe(true)
+  })
+
+  it('QuoteDetailModal exposes Clone button and locks Edit when status is PendingApproval', () => {
+    const onClone = vi.fn()
+    renderWithProviders(
+      <QuoteDetailModal
+        detail={{
+          id: 'q1', code: 'BG-01', customerId: 'c1', customerName: 'Công ty ABC',
+          opportunityId: null, status: 'PendingApproval', issueDate: '2026-12-01T00:00:00Z',
+          validUntil: '2026-12-31T00:00:00Z', subTotal: 100_000_000, taxPercent: 10,
+          taxAmount: 10_000_000, total: 110_000_000, notes: null, createdAt: '2026-12-01T00:00:00Z',
+          maxDiscountPercent: 25, requiresApproval: true, approvalStatus: 'Pending',
+          items: [],
+        }}
+        isManager={false}
+        actionError={null}
+        onClose={vi.fn()}
+        onOpenEmail={vi.fn()}
+        onSubmitApproval={vi.fn()}
+        onOpenApprovalModal={vi.fn()}
+        onChangeStatus={vi.fn()}
+        onEdit={vi.fn()}
+        onClone={onClone}
+        onConvert={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+      'Sales',
+    )
+    expect(screen.queryByRole('button', { name: 'Chỉnh sửa' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Nhân bản/i }))
+    expect(onClone).toHaveBeenCalledWith('q1')
+  })
+
+  it('RecycleBin localizes English status/stage subtitles into Vietnamese', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonRes({
+      items: [
+        { id: 'd1', entityType: 'Opportunity', code: 'CH-1', title: 'Cơ hội A', subtitle: 'Prospecting', deletedAt: '2026-12-10T10:00:00Z' },
+        { id: 'd2', entityType: 'Quote', code: 'BG-1', title: 'Báo giá B', subtitle: 'Draft', deletedAt: '2026-12-10T10:00:00Z' },
+      ],
+      page: 1, pageSize: 20, totalCount: 2, totalPages: 1,
+    }))
+
+    renderWithProviders(<RecycleBin />, 'Manager')
+    await waitFor(() => {
+      expect(screen.getByText('Tiếp cận')).toBeInTheDocument()
+    })
+    expect(screen.getByText('Nháp')).toBeInTheDocument()
+    expect(screen.queryByText('Prospecting')).not.toBeInTheDocument()
   })
 })

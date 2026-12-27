@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { api, isAbortError } from '../api/client'
 import type { Customer, Paged } from '../api/types'
 import { useDebounce } from '../hooks'
@@ -26,6 +26,7 @@ export function CustomerCombobox({
   allowClear = false,
   disabled = false,
 }: Props) {
+  const listboxId = useId()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [fetchedLabel, setFetchedLabel] = useState<{ id: string; label: string } | null>(null)
@@ -37,7 +38,7 @@ export function CustomerCombobox({
 
   const selectedLabel = !value
     ? ''
-    : (initialLabel || (fetchedLabel?.id === value ? fetchedLabel.label : ''))
+    : (fetchedLabel?.id === value ? fetchedLabel.label : (initialLabel || ''))
 
   // Nếu truyền value mà chưa có initialLabel thì tải tên khách hàng
   useEffect(() => {
@@ -112,6 +113,8 @@ export function CustomerCombobox({
           required={required && !value}
           role="combobox"
           aria-expanded={open}
+          aria-controls={listboxId}
+          aria-activedescendant={open && options[activeIdx] ? `${listboxId}-opt-${activeIdx}` : undefined}
           aria-autocomplete="list"
           placeholder={placeholder}
           value={open ? query : selectedLabel}
@@ -119,8 +122,8 @@ export function CustomerCombobox({
           onChange={(e) => { setQuery(e.target.value); if (!open) setOpen(true) }}
           onKeyDown={(e) => {
             if (!open && (e.key === 'ArrowDown' || e.key === 'Enter')) { setOpen(true); return }
-            if (e.key === 'Escape') { setOpen(false); return }
-            if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx((i) => Math.min(i + 1, options.length - 1)) }
+            if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); return }
+            if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx((i) => Math.min(i + 1, Math.max(0, options.length - 1))) }
             if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx((i) => Math.max(i - 1, 0)) }
             if (e.key === 'Enter' && open && options[activeIdx]) { e.preventDefault(); pick(options[activeIdx]) }
           }}
@@ -133,7 +136,7 @@ export function CustomerCombobox({
       </div>
 
       {open && (
-        <div className="combo-menu" role="listbox">
+        <div id={listboxId} className="combo-menu" role="listbox">
           {loading ? (
             <div className="combo-empty">Đang tìm khách hàng…</div>
           ) : options.length === 0 ? (
@@ -142,6 +145,7 @@ export function CustomerCombobox({
             options.map((opt, idx) => (
               <button
                 key={opt.id}
+                id={`${listboxId}-opt-${idx}`}
                 type="button"
                 role="option"
                 aria-selected={opt.id === value}

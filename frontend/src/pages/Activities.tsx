@@ -8,10 +8,13 @@ import type {
 import { useAuth } from '../auth/useAuth'
 import { CustomerCombobox } from '../components/AsyncCombobox'
 import { Icon } from '../components/icons'
-import { Badge, ErrorBox, Field, Loading, Modal, PageHeader, Pagination, SearchBox, SortableTh } from '../components/ui'
+import {
+  Badge, EmptyState, ErrorBox, Field, FilterChips, Loading, Modal, PageHeader, Pagination, SearchBox, SortableTh, TableSkeleton,
+} from '../components/ui'
+import type { ActiveFilter } from '../components/ui'
 import { useConfirm } from '../components/useConfirm'
 import { useToast } from '../components/useToast'
-import { dateTime, toLocalInput } from '../format'
+import { dateTime, toDateInput, toDateOnlyIso, toLocalInput } from '../format'
 import { useApi } from '../hooks'
 import {
   activityStatuses, activityStatusLabel, activityTypeLabel, activityTypes, priorities, priorityLabel,
@@ -54,11 +57,12 @@ function buildMonthGrid(year: number, monthIndex: number) {
   for (let i = 0; i < 42; i++) {
     cells.push(new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i))
   }
-  const gridEnd = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + 42)
+  const gridEnd = cells[cells.length - 1]
   return { cells, gridStart, gridEnd }
 }
 
-const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
+const cellDayKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 export default function Activities() {
   const { isManager } = useAuth()
@@ -78,8 +82,8 @@ export default function Activities() {
   const sortDir = (params.get('sortDir') === 'desc' ? 'desc' : 'asc') as 'asc' | 'desc'
   const openId = params.get('open')
 
-  const [actionError, setActionError] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [dayModal, setDayModal] = useState<{ day: Date; label: string; items: Activity[] } | null>(null)
 
   function updateParam(patch: Record<string, string | null>) {
     const next = new URLSearchParams(params)
@@ -87,6 +91,7 @@ export default function Activities() {
       if (v === null) next.delete(k)
       else next.set(k, v)
     }
+    setSelectedIds([])
     setParams(next, { replace: true })
   }
 
@@ -99,7 +104,7 @@ export default function Activities() {
     const now = new Date()
     return { year: now.getFullYear(), month: now.getMonth() }
   })
-  const [todayKey] = useState(() => dayKey(new Date()))
+  const [todayKey] = useState(() => toDateInput(new Date()))
   const calGrid = useMemo(() => buildMonthGrid(calCursor.year, calCursor.month), [calCursor.year, calCursor.month])
 
   const list = useApi<Paged<Activity> | null>(
@@ -122,8 +127,8 @@ export default function Activities() {
     (signal) => (view === 'calendar'
       ? api<Activity[]>('/api/activities/calendar', {
           query: {
-            fromDate: calGrid.gridStart.toISOString(),
-            toDate: calGrid.gridEnd.toISOString(),
+            fromDate: toDateOnlyIso(cellDayKey(calGrid.gridStart)),
+            toDate: toDateOnlyIso(cellDayKey(calGrid.gridEnd)),
             assignedToId: isManager && assigneeFilter ? assigneeFilter : undefined,
           },
           signal,
@@ -160,7 +165,8 @@ export default function Activities() {
   const eventsByDay = useMemo(() => {
     const map = new Map<string, Activity[]>()
     for (const a of calendar.data ?? []) {
-      const k = dayKey(new Date(a.dueDate))
+      const k = toDateInput(a.dueDate)
+      if (!k) continue
       const arr = map.get(k) ?? []
       arr.push(a)
       map.set(k, arr)
@@ -181,6 +187,7 @@ export default function Activities() {
 
   function openEdit(a: Activity) {
     setDetail(null)
+    setDayModal(null)
     setFormError(null)
     setForm({
       id: a.id,
@@ -199,7 +206,6 @@ export default function Activities() {
 
   async function act(id: string, action: 'complete' | 'cancel') {
     try {
-      setActionError(null)
       const updated = await api<Activity>(`/api/activities/${id}/${action}`, { method: 'POST' })
       if (detail?.id === id) setDetail(updated)
       toast.success(action === 'complete' ? 'Đã đánh dấu hoàn thành.' : 'Đã huỷ lịch chăm sóc.')
@@ -218,7 +224,6 @@ export default function Activities() {
     })
     if (!ok) return
     try {
-      setActionError(null)
       await api(`/api/activities/${a.id}`, { method: 'DELETE' })
       if (detail?.id === a.id) setDetail(null)
       setSelectedIds((prev) => prev.filter((x) => x !== a.id))
@@ -232,7 +237,13 @@ export default function Activities() {
   async function bulkComplete() {
     try {
       const res = await api<BulkActionResult>('/api/activities/bulk-complete', { method: 'POST', body: { ids: selectedIds } })
-      toast.success(`Đã đánh dấu hoàn thành ${res.affected} lịch chăm sóc.`)
+      if (res.affected === 0 && res.errors.length > 0) {
+        toast.error(res.errors[0])
+      } else if (res.skipped > 0) {
+        toast.success(`Đã hoàn thành ${res.affected} lịch (${res.skipped} bản ghi bị bỏ qua).`)
+      } else {
+        toast.success(`Đã đánh dấu hoàn thành ${res.affected} lịch chăm sóc.`)
+      }
       setSelectedIds([])
       reloadActive()
     } catch (err) {
@@ -250,7 +261,13 @@ export default function Activities() {
     if (!ok) return
     try {
       const res = await api<BulkActionResult>('/api/activities/bulk-delete', { method: 'POST', body: { ids: selectedIds } })
-      toast.success(`Đã xoá ${res.affected} lịch chăm sóc.`)
+      if (res.affected === 0 && res.errors.length > 0) {
+        toast.error(res.errors[0])
+      } else if (res.skipped > 0) {
+        toast.success(`Đã xoá ${res.affected} lịch (${res.skipped} bản ghi bị bỏ qua).`)
+      } else {
+        toast.success(`Đã xoá ${res.affected} lịch chăm sóc.`)
+      }
       setSelectedIds([])
       reloadActive()
     } catch (err) {
@@ -294,6 +311,20 @@ export default function Activities() {
     })
   }
 
+  const activeFilters: ActiveFilter[] = []
+  if (view === 'list') {
+    if (search) activeFilters.push({ key: 'search', label: `Tìm: "${search}"`, onRemove: () => updateParam({ search: null, page: null }) })
+    if (status) activeFilters.push({ key: 'status', label: `Trạng thái: ${activityStatusLabel[status]}`, onRemove: () => updateParam({ status: '', page: null }) })
+    if (typeFilter) activeFilters.push({ key: 'type', label: `Loại: ${activityTypeLabel[typeFilter]}`, onRemove: () => updateParam({ type: null, page: null }) })
+    if (overdueOnly) activeFilters.push({ key: 'overdue', label: 'Chỉ việc quá hạn', onRemove: () => updateParam({ overdue: null, page: null }) })
+  }
+  if (isManager && assigneeFilter) {
+    const empName = employees.data?.items.find((e) => e.id === assigneeFilter)?.fullName ?? 'Nhân viên'
+    activeFilters.push({ key: 'assignedToId', label: `Người làm: ${empName}`, onRemove: () => updateParam({ assignedToId: null, page: null }) })
+  }
+  const hasFilters = activeFilters.length > 0
+  const clearAllFilters = () => updateParam({ search: null, status: '', type: null, overdue: null, assignedToId: null, page: null })
+
   const pageIds = list.data?.items.map((a) => a.id) ?? []
   const allChecked = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id))
   const calTitle = new Date(calCursor.year, calCursor.month, 1).toLocaleDateString('vi-VN', { month: 'long', year: 'numeric' })
@@ -312,32 +343,6 @@ export default function Activities() {
         <button type="button" className="btn primary" onClick={() => openCreate()}><Icon name="plus" size={16} /> Thêm lịch</button>
       </PageHeader>
 
-      <div className="toolbar">
-        {view === 'list' && (
-          <>
-            <SearchBox placeholder="Tìm theo nội dung, khách hàng…" value={search} onChange={(v) => updateParam({ search: v || null, page: null })} />
-            <select value={status} onChange={(e) => updateParam({ status: e.target.value, page: null })}>
-              <option value="">Tất cả trạng thái</option>
-              {activityStatuses.map((s) => <option key={s} value={s}>{activityStatusLabel[s]}</option>)}
-            </select>
-            <select value={typeFilter} onChange={(e) => updateParam({ type: e.target.value || null, page: null })}>
-              <option value="">Tất cả loại</option>
-              {activityTypes.map((t) => <option key={t} value={t}>{activityTypeLabel[t]}</option>)}
-            </select>
-            <label className="btn" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input type="checkbox" style={{ width: 'auto' }} checked={overdueOnly} onChange={(e) => updateParam({ overdue: e.target.checked ? '1' : null, page: null })} />
-              Chỉ việc quá hạn
-            </label>
-          </>
-        )}
-        {isManager && (
-          <select value={assigneeFilter} onChange={(e) => updateParam({ assignedToId: e.target.value || null, page: null })}>
-            <option value="">Tất cả nhân viên</option>
-            {employees.data?.items.map((emp) => <option key={emp.id} value={emp.id}>{emp.fullName}</option>)}
-          </select>
-        )}
-      </div>
-
       {view === 'list' && selectedIds.length > 0 && (
         <div className="bulk-bar">
           <span>Đã chọn <strong>{selectedIds.length}</strong> lịch chăm sóc</span>
@@ -353,11 +358,36 @@ export default function Activities() {
         </div>
       )}
 
-      {(list.error || calendar.error || actionError) && <ErrorBox message={list.error ?? calendar.error ?? actionError ?? ''} />}
+      {(list.error || calendar.error) && <ErrorBox message={list.error ?? calendar.error ?? ''} />}
 
       {view === 'list' ? (
         <div className="card table-wrap">
-          {list.loading && !list.data ? <Loading /> : (
+          <div className="table-toolbar">
+            <div className="table-toolbar-row">
+              <SearchBox placeholder="Tìm theo nội dung, khách hàng…" value={search} onChange={(v) => updateParam({ search: v || null, page: null })} />
+              <select aria-label="Lọc trạng thái" value={status} onChange={(e) => updateParam({ status: e.target.value, page: null })}>
+                <option value="">Tất cả trạng thái</option>
+                {activityStatuses.map((s) => <option key={s} value={s}>{activityStatusLabel[s]}</option>)}
+              </select>
+              <select aria-label="Lọc loại lịch" value={typeFilter} onChange={(e) => updateParam({ type: e.target.value || null, page: null })}>
+                <option value="">Tất cả loại</option>
+                {activityTypes.map((t) => <option key={t} value={t}>{activityTypeLabel[t]}</option>)}
+              </select>
+              <label className="btn" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input type="checkbox" style={{ width: 'auto' }} checked={overdueOnly} onChange={(e) => updateParam({ overdue: e.target.checked ? '1' : null, page: null })} />
+                Chỉ việc quá hạn
+              </label>
+              {isManager && (
+                <select aria-label="Lọc nhân viên phụ trách" value={assigneeFilter} onChange={(e) => updateParam({ assignedToId: e.target.value || null, page: null })}>
+                  <option value="">Tất cả nhân viên</option>
+                  {employees.data?.items.map((emp) => <option key={emp.id} value={emp.id}>{emp.fullName}</option>)}
+                </select>
+              )}
+            </div>
+            <FilterChips filters={activeFilters} onClearAll={clearAllFilters} />
+          </div>
+
+          {list.loading && !list.data ? <TableSkeleton /> : (
             <div className="table-scroll"><table>
               <thead>
                 <tr>
@@ -380,6 +410,7 @@ export default function Activities() {
                     <td onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
+                        aria-label={`Chọn ${a.subject}`}
                         checked={selectedIds.includes(a.id)}
                         onChange={(e) => setSelectedIds((prev) => e.target.checked ? [...prev, a.id] : prev.filter((x) => x !== a.id))}
                       />
@@ -403,7 +434,17 @@ export default function Activities() {
                     </td>
                   </tr>
                 ))}
-                {list.data?.items.length === 0 && <tr><td colSpan={9} className="empty">Không có lịch nào.</td></tr>}
+                {list.data?.items.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="empty">
+                      <EmptyState
+                        message={hasFilters ? 'Không tìm thấy lịch chăm sóc phù hợp.' : 'Chưa có lịch chăm sóc nào.'}
+                        actionLabel={hasFilters ? 'Xoá bộ lọc' : 'Thêm lịch'}
+                        onAction={hasFilters ? clearAllFilters : () => openCreate()}
+                      />
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table></div>
           )}
@@ -411,6 +452,17 @@ export default function Activities() {
         </div>
       ) : (
         <div className="card table-wrap">
+          {isManager && (
+            <div className="table-toolbar">
+              <div className="table-toolbar-row">
+                <select aria-label="Lọc nhân viên phụ trách" value={assigneeFilter} onChange={(e) => updateParam({ assignedToId: e.target.value || null })}>
+                  <option value="">Tất cả nhân viên</option>
+                  {employees.data?.items.map((emp) => <option key={emp.id} value={emp.id}>{emp.fullName}</option>)}
+                </select>
+              </div>
+              <FilterChips filters={activeFilters} />
+            </div>
+          )}
           <div className="cal-bar">
             <h3>{calTitle}</h3>
             <div className="inline-actions">
@@ -423,19 +475,27 @@ export default function Activities() {
             </div>
           </div>
           {calendar.loading && !calendar.data ? <Loading /> : (
-            <div className="table-scroll">
+            <div className="table-scroll cal-scroll">
               <div className="cal-grid">
                 {DOW.map((d) => <div key={d} className="cal-dow">{d}</div>)}
                 {calGrid.cells.map((cell) => {
-                  const k = dayKey(cell)
+                  const k = cellDayKey(cell)
                   const evs = eventsByDay.get(k) ?? []
                   const isOther = cell.getMonth() !== calCursor.month
                   const isToday = k === todayKey
+                  const dayLabel = cell.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })
                   return (
                     <div key={k} className={`cal-cell${isOther ? ' other' : ''}${isToday ? ' today' : ''}`}>
                       <div className="cal-day">
                         <span>{cell.getDate()}</span>
-                        <button type="button" className="icon-btn" style={{ width: 22, height: 22 }} title="Thêm lịch ngày này" onClick={() => openCreate(cell)}>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          title="Thêm lịch ngày này"
+                          aria-label={`Thêm lịch ngày ${cell.getDate()}/${cell.getMonth() + 1}`}
+                          onClick={() => openCreate(cell)}
+                        >
                           <Icon name="plus" size={13} />
                         </button>
                       </div>
@@ -450,7 +510,15 @@ export default function Activities() {
                           {ev.subject}
                         </button>
                       ))}
-                      {evs.length > 3 && <small className="muted">+{evs.length - 3} việc khác</small>}
+                      {evs.length > 3 && (
+                        <button
+                          type="button"
+                          className="cal-more"
+                          onClick={() => setDayModal({ day: cell, label: dayLabel, items: evs })}
+                        >
+                          +{evs.length - 3} việc khác
+                        </button>
+                      )}
                     </div>
                   )
                 })}
@@ -458,6 +526,36 @@ export default function Activities() {
             </div>
           )}
         </div>
+      )}
+
+      {dayModal && (
+        <Modal variant="dialog" title={`Lịch chăm sóc (${dayModal.items.length})`} subtitle={dayModal.label} onClose={() => setDayModal(null)}>
+          <div className="list">
+            {dayModal.items.map((ev) => (
+              <div
+                key={ev.id}
+                className="list-row"
+                style={{ cursor: 'pointer' }}
+                onClick={() => { setDayModal(null); setDetail(ev) }}
+              >
+                <div>
+                  <strong>{ev.subject}</strong>
+                  <div className="muted" style={{ fontSize: 12.5 }}>
+                    {activityTypeLabel[ev.type]}, <span className={ev.isOverdue ? 'down' : ''}>{dateTime(ev.dueDate)}</span>
+                    {ev.customerName ? `, ${ev.customerName}` : ''}
+                  </div>
+                </div>
+                <Badge value={ev.status} label={activityStatusLabel[ev.status]} />
+              </div>
+            ))}
+          </div>
+          <div className="modal-foot">
+            <button type="button" className="btn" onClick={() => setDayModal(null)}>Đóng</button>
+            <button type="button" className="btn primary" onClick={() => { const d = dayModal.day; setDayModal(null); openCreate(d) }}>
+              <Icon name="plus" size={15} /> Thêm lịch ngày này
+            </button>
+          </div>
+        </Modal>
       )}
 
       {detail && (

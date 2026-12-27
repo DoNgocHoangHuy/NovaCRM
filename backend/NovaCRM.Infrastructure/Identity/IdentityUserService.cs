@@ -8,7 +8,8 @@ namespace NovaCRM.Infrastructure.Identity;
 
 public class IdentityUserService(
     UserManager<ApplicationUser> userManager,
-    ApplicationDbContext db) : IIdentityUserService
+    ApplicationDbContext db,
+    IRealtimeNotifier? realtime = null) : IIdentityUserService
 {
     public async Task<Dictionary<string, IReadOnlyList<string>>> GetRolesByUserIdsAsync(
         IEnumerable<string> userIds, CancellationToken ct = default)
@@ -77,6 +78,13 @@ public class IdentityUserService(
                 var now = DateTime.UtcNow;
                 foreach (var token in activeTokens) token.RevokedAt = now;
                 await db.SaveChangesAsync(ct);
+            }
+            if (realtime is not null)
+            {
+                await realtime.NotifyUserAsync(userId, "SessionRevoked", new
+                {
+                    reason = !isActive ? "deactivated" : "role-changed"
+                }, ct);
             }
         }
     }
